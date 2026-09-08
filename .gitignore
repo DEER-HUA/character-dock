@@ -1,0 +1,61 @@
+# ESP-IDF build outputs
+**/build/
+**/managed_components/
+
+# Node / Electron / Vite dependencies and outputs
+node_modules/
+**/node_modules/
+dist/
+**/dist/
+out/
+**/out/
+release/
+**/release/
+.vite/
+**/.vite/
+.electron/
+**/.electron/
+*.asar
+
+# Python cache and virtual environments
+__pycache__/
+**/__pycache__/
+*.py[cod]
+.pytest_cache/
+**/.pytest_cache/
+.mypy_cache/
+**/.mypy_cache/
+.ruff_cache/
+**/.ruff_cache/
+.venv/
+venv/
+env/
+
+# Logs
+*.log
+logs/
+**/logs/
+
+# Operating system files
+.DS_Store
+Thumbs.db
+desktop.ini
+$RECYCLE.BIN/
+
+# IDE and editor temporary files
+.vscode/*
+!.vscode/extensions.json
+!.vscode/settings.json
+!.vscode/tasks.json
+!.vscode/launch.json
+.idea/
+*.swp
+*.swo
+*~
+
+# Temporary files
+tmp/
+temp/
+*.tmp
+*.bak
+*.orig

@@ -1,0 +1,98 @@
+#include "serial_transport.h"
+
+#include <string.h>
+#include "driver/uart.h"
+#include "esp_log.h"
+
+#define SERIAL_TRANSPORT_UART_NUM UART_NUM_0
+#define SERIAL_TRANSPORT_BAUD_RATE 115200
+#define SERIAL_TRANSPORT_RX_BUFFER_SIZE 1024
+#define SERIAL_TRANSPORT_TX_BUFFER_SIZE 1024
+
+static const char *TAG = "serial_transport";
+
+void serial_transport_init(void)
+{
+    const uart_config_t uart_config = {
+        .baud_rate = SERIAL_TRANSPORT_BAUD_RATE,
+        .data_bits = UART_DATA_8_BITS,
+        .parity = UART_PARITY_DISABLE,
+        .stop_bits = UART_STOP_BITS_1,
+        .flow_ctrl = UART_HW_FLOWCTRL_DISABLE,
+        .source_clk = UART_SCLK_DEFAULT,
+    };
+
+    ESP_ERROR_CHECK(uart_driver_install(
+        SERIAL_TRANSPORT_UART_NUM,
+        SERIAL_TRANSPORT_RX_BUFFER_SIZE,
+        SERIAL_TRANSPORT_TX_BUFFER_SIZE,
+        0,
+        NULL,
+        0));
+    ESP_ERROR_CHECK(uart_param_config(SERIAL_TRANSPORT_UART_NUM, &uart_config));
+
+    ESP_LOGI(TAG, "serial transport initialized at %d baud", SERIAL_TRANSPORT_BAUD_RATE);
+}
+
+bool serial_transport_read_line(char *buffer, size_t buffer_size, TickType_t timeout_ticks)
+{
+    static char line_buffer[SERIAL_TRANSPORT_MAX_LINE_LENGTH];
+    static size_t line_length = 0;
+    static bool line_overflowed = false;
+
+    if (buffer == NULL || buffer_size == 0) {
+        return false;
+    }
+
+    uint8_t byte = 0;
+    const int read_count = uart_read_bytes(SERIAL_TRANSPORT_UART_NUM, &byte, 1, timeout_ticks);
+    if (read_count <= 0) {
+        return false;
+    }
+
+    if (byte == '\r') {
+        return false;
+    }
+
+    if (byte == '\n') {
+        if (line_overflowed) {
+            line_length = 0;
+            line_overflowed = false;
+            ESP_LOGW(TAG, "incoming line exceeded %d bytes and was dropped", SERIAL_TRANSPORT_MAX_LINE_LENGTH);
+            return false;
+        }
+
+        line_buffer[line_length] = '\0';
+
+        if (line_length == 0) {
+            return false;
+        }
+
+        strlcpy(buffer, line_buffer, buffer_size);
+        line_length = 0;
+        return true;
+    }
+
+    if (line_overflowed) {
+        return false;
+    }
+
+    if (line_length < sizeof(line_buffer) - 1) {
+        line_buffer[line_length++] = (char)byte;
+    } else {
+        line_length = 0;
+        line_overflowed = true;
+    }
+
+    return false;
+}
+
+void serial_transport_write_line(const char *line)
+{
+    if (line == NULL) {
+        return;
+    }
+
+    uart_write_bytes(SERIAL_TRANSPORT_UART_NUM, line, strlen(line));
+    uart_write_bytes(SERIAL_TRANSPORT_UART_NUM, "\n", 1);
+}
