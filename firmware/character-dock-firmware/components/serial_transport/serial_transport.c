@@ -34,57 +34,61 @@ void serial_transport_init(void)
     ESP_LOGI(TAG, "serial transport initialized at %d baud", SERIAL_TRANSPORT_BAUD_RATE);
 }
 
-bool serial_transport_read_line(char *buffer, size_t buffer_size, TickType_t timeout_ticks)
+serial_transport_read_result_t serial_transport_read_line(char *buffer, size_t buffer_size, TickType_t timeout_ticks)
 {
-    static char line_buffer[SERIAL_TRANSPORT_MAX_LINE_LENGTH];
+    static char line_buffer[SERIAL_TRANSPORT_LINE_BUFFER_SIZE];
     static size_t line_length = 0;
     static bool line_overflowed = false;
 
-    if (buffer == NULL || buffer_size == 0) {
-        return false;
+    if (buffer == NULL || buffer_size < SERIAL_TRANSPORT_LINE_BUFFER_SIZE) {
+        return SERIAL_TRANSPORT_READ_ERROR;
     }
 
     uint8_t byte = 0;
     const int read_count = uart_read_bytes(SERIAL_TRANSPORT_UART_NUM, &byte, 1, timeout_ticks);
-    if (read_count <= 0) {
-        return false;
+    if (read_count < 0) {
+        return SERIAL_TRANSPORT_READ_ERROR;
+    }
+
+    if (read_count == 0) {
+        return SERIAL_TRANSPORT_READ_NONE;
     }
 
     if (byte == '\r') {
-        return false;
+        return SERIAL_TRANSPORT_READ_IN_PROGRESS;
     }
 
     if (byte == '\n') {
         if (line_overflowed) {
             line_length = 0;
             line_overflowed = false;
-            ESP_LOGW(TAG, "incoming line exceeded %d bytes and was dropped", SERIAL_TRANSPORT_MAX_LINE_LENGTH);
-            return false;
+            ESP_LOGW(TAG, "incoming line exceeded %d bytes and was dropped", SERIAL_TRANSPORT_MAX_JSON_LENGTH);
+            return SERIAL_TRANSPORT_READ_LINE_TOO_LARGE;
         }
 
         line_buffer[line_length] = '\0';
 
         if (line_length == 0) {
-            return false;
+            return SERIAL_TRANSPORT_READ_IN_PROGRESS;
         }
 
         strlcpy(buffer, line_buffer, buffer_size);
         line_length = 0;
-        return true;
+        return SERIAL_TRANSPORT_READ_LINE;
     }
 
     if (line_overflowed) {
-        return false;
+        return SERIAL_TRANSPORT_READ_IN_PROGRESS;
     }
 
-    if (line_length < sizeof(line_buffer) - 1) {
+    if (line_length < SERIAL_TRANSPORT_MAX_JSON_LENGTH) {
         line_buffer[line_length++] = (char)byte;
     } else {
         line_length = 0;
         line_overflowed = true;
     }
 
-    return false;
+    return SERIAL_TRANSPORT_READ_IN_PROGRESS;
 }
 
 void serial_transport_write_line(const char *line)
