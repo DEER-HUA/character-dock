@@ -1,12 +1,18 @@
 # Character Dock 项目状态
 
-更新时间：2026-09-09
+更新时间：2026-09-12
 
 ## 当前环境版本
 
 - 操作系统：Windows
 - ESP-IDF：v5.5.5
 - 固件 target：esp32s3
+- 真实硬件：ESP32-S3 revision v0.2
+- Flash：16MB，工程配置已对齐
+- PSRAM：8MB，已由 esptool 检测到；工程当前未启用 PSRAM，这是预期状态
+- USB-UART：CH340
+- 当前真机串口：COM4
+- UART0：115200
 - Python：ESP-IDF 环境内 Python 3.12.0 可用
 - CMake / Ninja：可用
 - Xtensa ESP32-S3 工具链：可用
@@ -51,11 +57,21 @@
 - `serial_transport` 已区分：暂时无数据、正在组帧、完整帧、超长帧、读取错误。
 - `app_main` 已避免对每个已接收字节额外固定延时，只在无数据或读取错误时短暂让出 CPU。
 - `protocol` 已使用 cJSON 严格解析 JSON，并拒绝非对象 JSON 根节点。
+- 16MB Flash 配置已对齐 N16R8 真实硬件。
+- ESP32-S3 第一次真机 bring-up 已完成。
+- `idf.py build` 已在当前工程成功执行。
+- `idf.py -p COM4 flash` 已成功执行。
+- 真机 boot 正常，无 panic / Guru Meditation / brownout / reboot loop。
+- UART0 / CH340 / COM4 已验证可用。
+- PC -> ESP32 UART RX 已验证成功。
+- ESP32 -> PC UART TX 已验证成功。
+- 真机 `ping seq=1 -> pong seq=1` 已验证成功。
+- 真机 `ping seq=2 -> pong seq=2` 已验证成功。
+- `ping/pong` 已从“编译验证”升级为“真机验证通过”。
+- 当前 ESP_LOG 与协议 JSON 共用 UART0 / CH340 / COM4。
 
 ## 当前未完成
 
-- 未进行真机串口收发验证。
-- 未确认 `UART_NUM_0` 在当前 ESP32-S3 开发板上是否对应用户实际连接的串口。
 - 未在固件代码中实现 Motion Protocol V0.1 的 `motion` / `ack` / `status` / `stop` / `home` 闭环。
 - 未实现虚拟 yaw / pitch / roll 状态。
 - 未实现 `motion` 请求处理。
@@ -67,13 +83,14 @@
 - 未实现任何电机控制。
 - 未绑定任何 GPIO。
 - 未适配任何具体步进电机驱动芯片。
+- 未验证任何电机、驱动器或传感器。
 - 未修改 Electron 桌面端。
 
 ## 当前正在进行
 
 - 当前没有正在进行的功能开发任务。
-- Checkpoint A 已完成并完成代码审查收尾。
-- 下一步等待 ESP32-S3 开发板到货后执行真机 bring-up：`build -> flash -> monitor -> ping/pong`。
+- ESP32-S3 基础通信阶段已验收通过。
+- 下一阶段尚未开始；在用户明确确认前，不进入 motion controller。
 
 ## 已验证
 
@@ -82,60 +99,61 @@
 - CMake / Ninja / link 流程。
 - `protocol` / `serial_transport` 代码结构。
 - 512 bytes JSON 正文、513 bytes C buffer、超长帧丢弃恢复等静态边界逻辑。
+- ESP32-S3 revision v0.2 真机启动。
+- 16MB Flash 配置与真机一致，未出现 flash size mismatch。
+- `idf.py -p COM4 flash` 真机烧录。
+- USB-UART：CH340。
+- UART0 / COM4 / 115200 真机通信。
+- ESP_LOG 与协议 JSON 当前共用 UART0 / COM4。
+- `ping seq=1 -> pong seq=1` 真机验证。
+- `ping seq=2 -> pong seq=2` 真机验证。
 
 ## 尚未验证
 
-- ESP32-S3 真机启动。
-- flash 烧录。
-- USB / COM 口枚举与连接。
-- `UART_NUM_0` 实际接口是否对应当前开发板的用户串口。
-- `ping -> pong` 真机收发。
 - 512-byte 真机串口收发。
 - 超长帧真机恢复。
 - motion。
 - 电机 / 驱动器 / 传感器。
+- PSRAM 功能启用与运行时使用。
 
 ## 最近一次成功 build/test
 
-- 时间：2026-09-09
+- 时间：2026-09-12
 - 工程目录：`D:\Des_Pet\firmware\character-dock-firmware`
 - 最近执行：
-  - `idf.py fullclean`
   - `idf.py build`
-- 结果：成功，构建末尾出现 `Project build complete.`
-- 说明：这只代表编译、配置、链接和镜像生成通过，不代表 ESP32-S3 真机 UART 已验证。
-- 生成固件：
-  - `D:\Des_Pet\firmware\character-dock-firmware\build\character_dock_firmware.bin`
-- 固件二进制大小：`0x334f0` 字节。
+  - `idf.py -p COM4 flash`
+  - 真机 boot / monitor
+  - `{"type":"ping","seq":1}\n`
+  - `{"type":"ping","seq":2}\n`
+- 结果：
+  - build 成功，构建末尾出现 `Project build complete.`
+  - flash 成功
+  - boot 正常
+  - `seq=1` 和 `seq=2` 均收到对应 `pong`
+  - 未出现 panic / Guru Meditation / brownout / reboot loop
 
 ## 最近一次 Git checkpoint
 
-- 时间：2026-09-09
+- 时间：2026-09-12
 - Git 根目录：`D:\Des_Pet`
-- 提交信息：`chore: establish Character Dock project baseline`
+- 最近一次配置 checkpoint：`e78893a chore(firmware): align flash size with N16R8 hardware`
 - 远程仓库：`origin` 已配置为 `https://github.com/DEER-HUA/character-dock.git`
-- push：首次 push 失败，原因是当前电脑将 `github.com` 解析到 `127.0.0.1` / `::1`
+- push：截至 `fca32bf` 已推送到 GitHub；`e78893a` 尚未 push
 
 ## 已知问题
 
 - 当前固件工程中仍保留 ESP-IDF 示例遗留文件名 `pytest_hello_world.py` 和示例 README 内容，尚未整理为 Character Dock 专用说明。当前不影响构建，本次 Git 基线阶段不修改业务文件。
-- 当前 Git 仓库刚建立，后续构建时 ESP-IDF 应可读取 Git 信息；如仍有版本号提示，需要后续单独确认。
 - ESP-IDF 输出提示 `esp_blockdev` 目录没有 `CMakeLists.txt`，该提示来自当前 ESP-IDF 安装内容，目前不影响构建。
-- 当前只是编译验证通过，还没有进行真实 ESP32-S3 板子的串口测试。
 - 当前 `motion_controller` 和 `safety_manager` 只是规划模块骨架，尚未接入运行逻辑。
-- 远程仓库 `origin` 已配置为 `https://github.com/DEER-HUA/character-dock.git`，但首次 push 因当前电脑将 `github.com` 解析到 `127.0.0.1` / `::1` 而失败。
+- 当前 ESP_LOG 与协议 JSON 共用 UART0 / COM4。基础 ping/pong 已验证可用；后续桌面端联调时需要注意日志和协议数据混在同一串口输出中。
+- PSRAM 8MB 已由 esptool 检测到，但工程当前未启用 PSRAM，也没有任何 PSRAM 业务逻辑。
 
 ## 下一步
 
-等待 ESP32-S3 开发板到货后执行真机 bring-up：
+等待用户确认下一阶段任务。
 
-1. `idf.py build`
-2. `idf.py flash`
-3. `idf.py monitor`
-4. 发送 `{"type":"ping","seq":1}\n`
-5. 验证返回 `{"type":"pong","seq":1,"device":"character_dock","fw_version":"0.1.0"}\n`
-
-真机验证完成前，不进入 Checkpoint B。
+建议下一阶段仍先保持无硬件运动输出，进入 Virtual Motion Controller V0.1 的最小实现；在用户明确确认前，不开始 motion controller。
 
 ## 当前禁止事项
 

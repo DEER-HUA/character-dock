@@ -1,6 +1,6 @@
 # Character Dock 下一步任务
 
-更新时间：2026-09-09
+更新时间：2026-09-12
 
 状态标记只使用：
 
@@ -22,19 +22,21 @@
 | DONE | 实现 512 bytes 消息上限 | JSON 正文最大 512 UTF-8 bytes，不含 `\n` 和 `\0` |
 | DONE | 保持 transport/protocol 解耦并支持消息过长状态 | transport 只报告消息过长，由 protocol 生成 `message_too_large` |
 | DONE | Checkpoint A 嵌入式代码审查与 Git 收尾 | 完成最小修复、`fullclean + build` 成功，并拆分为文档冻结和代码对齐两个 commit |
-| TODO | 等待 ESP32-S3 开发板到货后执行真机 bring-up | 执行 `build -> flash -> monitor -> ping/pong` |
-| TODO | 真机烧录当前固件 | ESP32-S3 能成功烧录 `character_dock_firmware.bin` |
-| TODO | 真机串口验证 `ping -> pong` | 发送 `{"type":"ping","seq":1}\n` 后收到正确 `pong` |
-| TODO | 记录真机串口测试信息 | 写明 COM 口、波特率、发送内容、返回内容、是否稳定 |
-| TODO | 根据真机验证结果更新状态文档 | `PROJECT_STATUS.md` 和 `NEXT_TASKS.md` 反映真实测试结果 |
+| DONE | 16MB Flash 配置对齐 N16R8 硬件 | `sdkconfig` Flash size 配置为 16MB，`idf.py fullclean` + `idf.py build` 成功 |
+| DONE | ESP32-S3 第一次真机 bring-up | `build -> flash -> monitor -> ping/pong` 已完成 |
+| DONE | 真机烧录当前固件 | ESP32-S3 已通过 COM4 成功烧录 `character_dock_firmware.bin` |
+| DONE | 真机串口验证 `ping -> pong` | `seq=1` 和 `seq=2` 均收到对应 `pong` |
+| DONE | 记录真机串口测试信息 | ESP32-S3 rev v0.2、Flash 16MB、PSRAM 8MB、CH340、COM4、UART0 115200 已记录到 `PROJECT_STATUS.md` |
+| DONE | 根据真机验证结果更新状态文档 | `PROJECT_STATUS.md` 和 `NEXT_TASKS.md` 已反映真实测试结果 |
+| TODO | 等待用户确认下一阶段任务 | 用户明确确认前，不进入 motion controller |
 
 ## 暂不开始的任务
 
 | 状态 | 任务 | 原因 |
 | --- | --- | --- |
 | BLOCKED | 控制真实 motion 硬件 | 当前只允许虚拟三轴状态，禁止真实硬件控制 |
-| BLOCKED | 实现 Motion Protocol V0.1 虚拟三轴状态 | 用户要求当前阶段停止在 Checkpoint A，等待 ESP32-S3 实物 |
+| BLOCKED | 实现 Motion Protocol V0.1 虚拟三轴状态 | 等待用户明确确认进入下一阶段 |
 | BLOCKED | 实现 `ack` / `status` / `stop` / `home` / `error` 最小逻辑 | 等待用户明确重新进入 Checkpoint B / C |
 | BLOCKED | 控制步进电机 | 需要先确定驱动芯片、供电、电机、接线、限位/回零方案 |
 | BLOCKED | 绑定 GPIO | 需要硬件接线方案确认 |
-| BLOCKED | Electron 端串口对接 | 当前用户要求本阶段只处理固件和交接文档 |
+| BLOCKED | Electron 端串口对接 | 当前用户要求本阶段只做真机基础通信收尾 |
