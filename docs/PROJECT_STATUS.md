@@ -1,6 +1,6 @@
 # Character Dock 项目状态
 
-更新时间：2026-09-12
+更新时间：2026-09-25
 
 ## 当前环境版本
 
@@ -13,6 +13,11 @@
 - USB-UART：CH340
 - 当前真机串口：COM4
 - UART0：115200
+- 单电机 bring-up 引脚：STEP GPIO4、DIR GPIO5、EN GPIO6（EN 低有效）
+- TMC2209：standalone STEP/DIR，VM 约 24V，VIO 3.3V，与 ESP32 共地；VM/GND 附近有外部电解电容；VREF 实测 1.21V；PDN/CLK 接 GND，USART 未使用
+- TMC2209 当前实测配置：MS1、MS2 均为 HIGH，1/16 microstep
+- 电机：42BYGH34-401A，1.8° full step，200 full steps/rev
+- 实测绕组：黑-红约 2.4Ω，绿-蓝约 2.4Ω，其余组合 OL；实际相线为 M1A=黑、M1B=红、M2A=绿、M2B=蓝
 - Python：ESP-IDF 环境内 Python 3.12.0 可用
 - CMake / Ninja：可用
 - Xtensa ESP32-S3 工具链：可用
@@ -69,6 +74,12 @@
 - 真机 `ping seq=2 -> pong seq=2` 已验证成功。
 - `ping/pong` 已从“编译验证”升级为“真机验证通过”。
 - 当前 ESP_LOG 与协议 JSON 共用 UART0 / CH340 / COM4。
+- 临时单电机 TMC2209 STEP/DIR bring-up 已完成真机验证；当前固件保留一次性 bring-up 代码，不是正式 motion controller。
+- 1/8 microstep 对照：每方向 400 pulses，accel/cruise/decel 为 100/200/100，速度 80 -> 250 -> 80 pps；正反向各约 1/4 圈，加减速降低启停冲击，运行仍有轻微沙沙/电磁颗粒感。
+- 1/16 microstep 对照：每方向 800 pulses，accel/cruise/decel 为 200/400/200，速度 160 -> 500 -> 160 pps，STEP HIGH 10 us，按速度计算 pulse 周期；正反向使用同一 profile。
+- 1/16 对照的真实结果：运动正常，启动、运行、减速/停止基本听不到声音，静音表现明显优于 1/8；当前记录为单电机 bring-up 的“已真机验证候选基线”，不是最终产品参数。
+- bring-up 启动等待已改为 10 秒，日志每 2 秒提示一次：10 / 8 / 6 / 4 / 2 秒；等待期间 EN 保持 HIGH、STEP 保持 LOW。
+- 绕组排查结论：按黑/绿、红/蓝分相时出现明显“噔噔”振动；DIR 电平能从 0V 切换到 3.3V。改为黑/红一相、绿/蓝一相后正反转恢复正常，异常抖动和明显噪声消失。电机相线以电阻实测为准，不以卖家颜色资料为准。
 
 ## 当前未完成
 
@@ -80,25 +91,27 @@
 - 未实现 motion 场景下的完整 `error` 校验闭环。
 - 未实现 `stop` 请求处理。
 - 未实现 `home` 请求处理。
-- 未实现任何电机控制。
-- 未绑定任何 GPIO。
-- 未适配任何具体步进电机驱动芯片。
-- 未验证任何电机、驱动器或传感器。
+- 临时 bring-up 代码使用 `esp_rom_delay_us()` 阻塞产生 STEP 脉冲；尚未实现正式 `motion_controller`。
+- 尚未验证带负载运动、多轴运动、长期运行、homing 或 TMC UART。
+- 尚未确定传感器及 homing 方案。
 - 未修改 Electron 桌面端。
 
 ## 当前正在进行
 
-- 当前没有正在进行的功能开发任务。
-- ESP32-S3 基础通信阶段已验收通过。
-- 下一阶段尚未开始；在用户明确确认前，不进入 motion controller。
+- 当前单电机 STEP/DIR bring-up 与 1/16 静音对照已按用户报告通过真机验证。
+- 当前没有正在进行的功能开发任务；bring-up 仍为临时代码，下一阶段范围待用户决定。
+- 不据此选择传感器/homing 方案，也不自动开始正式 `motion_controller`。
 
-## 已验证
+## 已验证：构建与代码
 
 - ESP-IDF 5.5.5 编译流程。
 - 固件 target：`esp32s3`。
 - CMake / Ninja / link 流程。
 - `protocol` / `serial_transport` 代码结构。
 - 512 bytes JSON 正文、513 bytes C buffer、超长帧丢弃恢复等静态边界逻辑。
+
+## 已验证：真实硬件
+
 - ESP32-S3 revision v0.2 真机启动。
 - 16MB Flash 配置与真机一致，未出现 flash size mismatch。
 - `idf.py -p COM4 flash` 真机烧录。
@@ -107,39 +120,42 @@
 - ESP_LOG 与协议 JSON 当前共用 UART0 / COM4。
 - `ping seq=1 -> pong seq=1` 真机验证。
 - `ping seq=2 -> pong seq=2` 真机验证。
+- 单电机 TMC2209 standalone STEP/DIR 正反转。
+- STEP GPIO4、DIR GPIO5、EN GPIO6；EN 低有效；启动安全等待阶段 GPIO6/TMC EN 实测约 3.28V。
+- TMC2209 VM 约 24V、VIO 3.3V、与 ESP32 共地，PDN/CLK 接 GND、USART 未使用；MS1/MS2 均为 HIGH，对应当前 1/16 microstep 实测。
+- 电机绕组和相线：黑-红约 2.4Ω、绿-蓝约 2.4Ω、其余组合 OL；M1A=黑、M1B=红、M2A=绿、M2B=蓝。
+- 1/8 与 1/16 A/B 对照的角度、脉冲数、速度曲线及声音结果，详见“当前已完成”。
 
 ## 尚未验证
 
 - 512-byte 真机串口收发。
 - 超长帧真机恢复。
-- motion。
-- 电机 / 驱动器 / 传感器。
+- 带负载、多轴、长期运行。
+- homing 及传感器方案。
+- TMC UART。
 - PSRAM 功能启用与运行时使用。
+- 1/16 候选参数作为最终产品参数的适用性。
 
 ## 最近一次成功 build/test
 
-- 时间：2026-09-12
+- 时间：2026-09-25
 - 工程目录：`D:\Des_Pet\firmware\character-dock-firmware`
 - 最近执行：
   - `idf.py build`
-  - `idf.py -p COM4 flash`
-  - 真机 boot / monitor
-  - `{"type":"ping","seq":1}\n`
-  - `{"type":"ping","seq":2}\n`
+  - 用户报告的单电机 1/8 与 1/16 microstep A/B 真机测试
+  - 此前已独立完成的真机 boot / monitor / ping-pong 验证（2026-09-12）
 - 结果：
-  - build 成功，构建末尾出现 `Project build complete.`
-  - flash 成功
-  - boot 正常
-  - `seq=1` 和 `seq=2` 均收到对应 `pong`
-  - 未出现 panic / Guru Meditation / brownout / reboot loop
+  - build 成功，构建末尾出现 `Project build complete.`；此结果仅代表编译/链接成功。
+  - ESP32-S3 启动和 `seq=1`、`seq=2` ping/pong 的真机结果来自此前独立硬件验证。
+  - 单电机与 1/16 A/B 的真机结果来自用户报告；本次 checkpoint 不执行 flash 或 monitor。
 
 ## 最近一次 Git checkpoint
 
-- 时间：2026-09-12
+- 时间：2026-09-25
 - Git 根目录：`D:\Des_Pet`
-- 最近一次配置 checkpoint：`e78893a chore(firmware): align flash size with N16R8 hardware`
+- 最近一次已提交 checkpoint：`a1db772 test(firmware): verify ESP32-S3 ping pong on hardware`
 - 远程仓库：`origin` 已配置为 `https://github.com/DEER-HUA/character-dock.git`
-- push：截至 `fca32bf` 已推送到 GitHub；`e78893a` 尚未 push
+- 当前 `main` 与 `origin/main` 指向 `a1db772`；本次工作区改动尚未提交
 
 ## 已知问题
 
@@ -151,17 +167,14 @@
 
 ## 下一步
 
-等待用户确认下一阶段任务。
-
-建议下一阶段仍先保持无硬件运动输出，进入 Virtual Motion Controller V0.1 的最小实现；在用户明确确认前，不开始 motion controller。
+等待用户确定下一阶段范围。单电机 1/16 profile 只作为经真机验证的候选基线；负载、多轴、长期运行、homing 及传感器方案仍待验证或决定，不自动开始正式 motion controller。
 
 ## 当前禁止事项
 
-在用户明确批准前，不要开始：
+当前限制：
 
-- 步进电机控制
-- GPIO 引脚绑定
-- 具体驱动芯片实现
+- 现有 GPIO/TMC2209 控制仅用于临时单电机 bring-up，不扩展成正式 motion controller。
+- 未经用户确认，不增加传感器/homing、多轴或长期运行功能。
 - Wi-Fi / BLE
 - OTA
 - AI

@@ -1,6 +1,6 @@
 # Character Dock 下一步任务
 
-更新时间：2026-09-12
+更新时间：2026-09-25
 
 状态标记只使用：
 
@@ -28,15 +28,17 @@
 | DONE | 真机串口验证 `ping -> pong` | `seq=1` 和 `seq=2` 均收到对应 `pong` |
 | DONE | 记录真机串口测试信息 | ESP32-S3 rev v0.2、Flash 16MB、PSRAM 8MB、CH340、COM4、UART0 115200 已记录到 `PROJECT_STATUS.md` |
 | DONE | 根据真机验证结果更新状态文档 | `PROJECT_STATUS.md` 和 `NEXT_TASKS.md` 已反映真实测试结果 |
-| TODO | 等待用户确认下一阶段任务 | 用户明确确认前，不进入 motion controller |
+| DONE | 单电机 TMC2209 standalone STEP/DIR bring-up | GPIO4/5/6、EN 安全电平、正确绕组相序、正反转已完成真机验证 |
+| DONE | 1/8 与 1/16 microstep A/B 测试 | 1/16、800 pulses、200/400/200、160 -> 500 -> 160 pps 静音表现优于 1/8；记录为候选基线 |
+| DONE | 10 秒启动安全等待验证 | 等待日志 10/8/6/4/2 秒；GPIO6/EN 约 3.28V，等待期间无 STEP 脉冲 |
+| TODO | 由用户确定下一阶段任务 | 不预设传感器/homing 方案，不自动实现正式 motion controller |
 
 ## 暂不开始的任务
 
 | 状态 | 任务 | 原因 |
 | --- | --- | --- |
-| BLOCKED | 控制真实 motion 硬件 | 当前只允许虚拟三轴状态，禁止真实硬件控制 |
+| BLOCKED | 实现正式 `motion_controller` | 等待用户确认下一阶段范围；当前代码仍是临时单电机 bring-up |
 | BLOCKED | 实现 Motion Protocol V0.1 虚拟三轴状态 | 等待用户明确确认进入下一阶段 |
 | BLOCKED | 实现 `ack` / `status` / `stop` / `home` / `error` 最小逻辑 | 等待用户明确重新进入 Checkpoint B / C |
-| BLOCKED | 控制步进电机 | 需要先确定驱动芯片、供电、电机、接线、限位/回零方案 |
-| BLOCKED | 绑定 GPIO | 需要硬件接线方案确认 |
-| BLOCKED | Electron 端串口对接 | 当前用户要求本阶段只做真机基础通信收尾 |
+| BLOCKED | 确定传感器与 homing 方案 | 尚未完成系统需求评估，由用户后续决定 |
+| BLOCKED | Electron 端串口对接 | 等待用户安排桌面端与固件端联调阶段 |
