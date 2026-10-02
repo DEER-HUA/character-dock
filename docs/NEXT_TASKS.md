@@ -39,15 +39,18 @@
 | DONE | 单轴 stop 与 clean restart 真机验收 | 运动期间 stop seq=12 收到 ack，原 800-pulse 事务提前停止，STEP LOW 且 EN 保持；静止约 5 秒后新的 80-pulse/160 pps 动作正常，无旧 transaction 重放，最终 cleanup 禁用驱动 |
 | DONE | 初始化桌面端最小 Electron + React + TypeScript 骨架 | `npm install` 与 `npm run dev` 成功，Windows Electron 窗口显示 Character Dock 和开发状态；main/preload/renderer 分层，启用 contextIsolation 且关闭 nodeIntegration |
 | DONE | Desktop Device Console V0.1 | 枚举 → Connect → Ping/Pong → Disconnect 已实现；typecheck/build 通过，Electron Console 日志记录 COM7 的真实 seq=1 ping/pong；断开后恢复未连接；客户端只发送 ping |
-| TODO | USB-only 条件下人工复验 Device Console | 多次 Ping、断开/重连、USB 拔出状态及日志；不发送电机命令、不要求 24V 电源 |
-| TODO | 桌面端 -> Protocol V0.1 -> ESP32 -> yaw 单轴实体电机最小端到端联调 | 桌面端请求经冻结协议到达 ESP32，并驱动 yaw 单轴实体电机；AS5600/位置反馈不是前置条件；开始前明确桌面端串口控制路径与安全边界 |
+| DONE | 当前 yaw motion + B1/B2 输入校验 + 真机结果 checkpoint | yaw-only Protocol V0.1 至真实单轴电机：USB-only 安全启动、COM7 Ping/Pong、18 deg/s 下 0°→约+45°→0°、运动中 stop；15 项 host 输入校验测试和 build/size/diff-check 通过。角度为人工参考线的开环近似 |
+| TODO | 处理 stop/new-motion transaction race | 检查通知交错、完成与 stop 同时到达、worker/controller 状态同步；不改变冻结协议字段 |
+| TODO | 明确拒绝状态的协议表达 | 决定 busy、position UNKNOWN、低速不可表示时如何响应；不擅自添加或借用 V0.1 error code |
+| TODO | 桌面端 motion/stop 最小端到端控制 | 在现有 COM7 Device Console 上增加受限 yaw 测试动作与 stop，使用冻结 motion/stop 格式；只做 yaw，不安排 pitch/roll |
+| TODO | B1/B2 实际串口帧边界复验 | 在真机 UART 上验证 raw NUL、正文 CR、CRLF 与 512-byte 边界恢复；host 测试通过不代表物理串口已验证 |
+| TODO | USB-only 条件下人工复验 Device Console | 多次 Ping、断开/重连、USB 拔出状态及日志；不发送电机命令、不要求 24V 电源，作为桌面控制前的辅助检查 |
 
 ## 暂不开始的任务
 
 | 状态 | 任务 | 原因 |
 | --- | --- | --- |
-| BLOCKED | 实现正式 `motion_controller` | 等待用户确认下一阶段范围；当前代码仍是临时单电机 bring-up |
 | BLOCKED | 实现 Motion Protocol V0.1 虚拟三轴状态 | 等待用户明确确认进入下一阶段 |
-| BLOCKED | 实现 motion/home ack、status、home 与完整 error 逻辑 | stop/ack 已按单轴验收范围接入，其余等待用户安排 |
+| BLOCKED | 实现 home ack、status、home 与完整运行时 error 逻辑 | motion/stop ack 已接入；其余等待用户安排，位置未知/忙碌等语义需先决定 |
 | BLOCKED | 确定传感器与 homing 方案 | 尚未完成系统需求评估，由用户后续决定 |
 | BLOCKED | Electron 端串口对接的产品化完善 | 进入端到端阶段前先确认桌面端现状与本阶段范围；不阻止按最小范围开展联调 |

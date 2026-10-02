@@ -44,8 +44,10 @@
 
 ## 当前固件边界
 
-- 当前只允许维护 ESP32-S3 固件骨架和最小串口协议。
-- 当前协议只实现 `ping -> pong`。
+- 当前固件已包含 ESP32-S3 UART/NDJSON、`ping -> pong`、yaw-only Protocol V0.1 `motion -> ack` / `stop -> ack`、session-zero motion_controller 与 nonblocking RMT stepper_executor。
+- 单轴 yaw 通过限定范围真实硬件验证：18 deg/s 下人工 session zero 的约 0°→+45°→0° open-loop 往返，以及运动中 stop；stop 后位置为 UNKNOWN。此状态不代表编码器闭环、精确绝对角度、全速度范围或完整产品控制器已验证。
+- B1/B2 raw NUL/CR framing 与严格 JSON lexical validation 已完成 15 项 host 软件测试、build/size/diff-check；物理 UART 上的输入边界仍需独立复验。
+- 当前仅 yaw 单轴。pitch/roll、三轴并发/sync、AS5600/homing、TMC UART、状态查询和完整错误响应尚未实现或验证。
 - 对外通信字段统一使用 `snake_case`。
 - 串口 framing 使用 NDJSON：一条 JSON 一行，以 `\n` 结束。
 

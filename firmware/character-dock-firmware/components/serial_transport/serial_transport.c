@@ -36,9 +36,12 @@ void serial_transport_init(void)
 
 serial_transport_read_result_t serial_transport_read_line(char *buffer, size_t buffer_size, TickType_t timeout_ticks)
 {
+    // One extra raw byte permits a 512-byte body followed by CRLF.
+    // This raw buffer is not treated as a C string.
     static char line_buffer[SERIAL_TRANSPORT_LINE_BUFFER_SIZE];
     static size_t line_length = 0;
     static bool line_overflowed = false;
+    static bool line_has_nul = false;
 
     if (buffer == NULL || buffer_size < SERIAL_TRANSPORT_LINE_BUFFER_SIZE) {
         return SERIAL_TRANSPORT_READ_ERROR;
@@ -54,37 +57,36 @@ serial_transport_read_result_t serial_transport_read_line(char *buffer, size_t b
         return SERIAL_TRANSPORT_READ_NONE;
     }
 
-    if (byte == '\r') {
-        return SERIAL_TRANSPORT_READ_IN_PROGRESS;
-    }
-
     if (byte == '\n') {
-        if (line_overflowed) {
-            line_length = 0;
-            line_overflowed = false;
+        const size_t body_length = line_length -
+            (line_length > 0 && line_buffer[line_length - 1] == '\r' ? 1 : 0);
+        serial_transport_read_result_t result = SERIAL_TRANSPORT_READ_IN_PROGRESS;
+        if (line_overflowed || body_length > SERIAL_TRANSPORT_MAX_JSON_LENGTH) {
             ESP_LOGW(TAG, "incoming line exceeded %d bytes and was dropped", SERIAL_TRANSPORT_MAX_JSON_LENGTH);
-            return SERIAL_TRANSPORT_READ_LINE_TOO_LARGE;
+            result = SERIAL_TRANSPORT_READ_LINE_TOO_LARGE;
+        } else if (line_has_nul) {
+            result = SERIAL_TRANSPORT_READ_INVALID_FRAME;
+        } else if (body_length > 0) {
+            memcpy(buffer, line_buffer, body_length);
+            buffer[body_length] = '\0';
+            result = SERIAL_TRANSPORT_READ_LINE;
         }
-
-        line_buffer[line_length] = '\0';
-
-        if (line_length == 0) {
-            return SERIAL_TRANSPORT_READ_IN_PROGRESS;
-        }
-
-        strlcpy(buffer, line_buffer, buffer_size);
         line_length = 0;
-        return SERIAL_TRANSPORT_READ_LINE;
+        line_overflowed = false;
+        line_has_nul = false;
+        if (result != SERIAL_TRANSPORT_READ_LINE) buffer[0] = '\0';
+        return result;
     }
 
+    // Keep the whole frame invalid until LF; never parse a prefix around NUL.
+    if (byte == '\0') line_has_nul = true;
     if (line_overflowed) {
         return SERIAL_TRANSPORT_READ_IN_PROGRESS;
     }
 
-    if (line_length < SERIAL_TRANSPORT_MAX_JSON_LENGTH) {
+    if (line_length < sizeof(line_buffer)) {
         line_buffer[line_length++] = (char)byte;
     } else {
-        line_length = 0;
         line_overflowed = true;
     }
 

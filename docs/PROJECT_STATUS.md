@@ -2,6 +2,23 @@
 
 更新时间：2026-10-02
 
+## 本阶段：Protocol motion → yaw（真实硬件纵向验证通过）
+
+- 已实现冻结 `motion` 的 yaw-only 完整校验与 accepted ack；pitch/roll/未知轴统一 `unsupported_axis`，整条命令验证完成前不调用 controller。
+- `motion_controller` 已从 stub 接入单个 yaw worker；正常启动路径不再包含自动 bring-up、5 对运动或 stop 后自动 restart。executor 源码/API 保持原样；STEP GPIO4、DIR GPIO5、EN GPIO6 沿用。
+- 软件 session temporary zero 在启动时为 0 steps，不是物理零点。`target_steps = round(target_deg * 3200 / 360)`，`delta_steps = target_steps - current_steps`；仅正常 executor 完成通知后提交 current_steps。
+- 真机已完成 Protocol V0.1 motion -> motion_controller -> nonblocking RMT stepper_executor -> TMC2209 -> 42BYGH34-401A 的单轴 yaw 纵向验证。测试硬件为 ESP32-S3，STEP GPIO4、DIR GPIO5、EN GPIO6，1/16 microstep。
+- 真机动作：人工建立临时 session zero 后，`target_deg=45`、`speed_dps=18` 转换为 target_steps=400、delta=+400；电机平稳转动约 45°。不重启请求 `target_deg=0` 得 delta=-400，平稳反向回到人工参考线附近。角度是人工参考线观察，属于开环近似，不是精确角度测量。
+- 正式 stop 真机测试：重新启动并人工建立 session zero，请求 yaw +90° @ 18 deg/s，约 1.5 秒后发 stop；收到 stop ack，电机提前停止，日志确认 STEP LOW、EN unchanged、position UNKNOWN。stop 后没有再发送 motion。
+- 以上只验证 18 deg/s 测试点，不代表冻结协议允许的全部 `speed_dps` 范围都已验证。现有 executor 的 10 us HIGH / 32767 us LOW 编码无法表示某些极低速度（约 <3.43 deg/s）；不 clamp、不借用协议错误码，当前拒绝启动并记录日志；零 delta 无需输出脉冲。
+- 截断动作后 `position_valid=false`；不根据时间或已排队 symbols 推测位置。stop 成功保持 EN；stop 后位置未知，不得继续声称绝对位置准确。
+- 冻结 V0.1 缺少 busy、position unknown、controller fault/速度不可表示等拒绝码；这些内部拒绝不发成功 ack，也不发冒用的 error，客户端可能超时。协议如何表达这些情况仍待决；未改协议定义。
+- B1/B2 输入安全修复完成：LF 分帧，只移除 LF 前一个结尾 CR，正文 CR 原样保留；含原始 NUL 的整帧无效，不解析合法前缀，使用 `invalid_json` / `seq:null`；超过 512-byte 正文仍优先 `message_too_large`。512-byte 正文 + CRLF 的边界已测试。
+- cJSON 前增加独立、无动态分配的严格 JSON token 词法校验（数字、string/control/escape、literal、标准 whitespace 和原始 UTF-8）；结构解析及冻结字段校验仍由原流程负责，没有改协议字段或错误码。
+- 软件验证：本阶段 `idf.py build`、`idf.py size`、`git diff --check` 均通过；15 项 host 输入校验测试通过。host 测试不替代真机串口边界测试。
+- 当前未验证编码器闭环、精确绝对角度、全 `speed_dps` 范围、pitch/roll、三轴并发/sync、AS5600/homing、负载和长期运行。
+- 仓库外一次性诊断固件曾验证 VIO=3.3V、VM=24V、EN/DIR 电平链、GPIO4 至 TMC STEP 导通及直接 GPIO 输出 133 pulses 时电机可转；这些是硬件诊断证据，不是正式产品功能验收。
+
 ## 当前环境版本
 
 - 操作系统：Windows
@@ -52,7 +69,7 @@
 - `serial_transport` 和 `protocol` 已完成职责拆分：
   - `serial_transport` 只负责串口收发和按行组帧。
   - `protocol` 只负责解析消息内容和生成响应字符串。
-  - `app_main` 负责初始化、启动独立单轴测试任务、循环读取、调用协议层、发送响应；串口与协议只由 `app_main` 处理。
+  - `app_main` 负责初始化 yaw worker、循环读取、调用协议层、发送响应；串口与协议只由 `app_main` 处理，自动运动测试已移除。
 - 已使用 ESP-IDF 自带 `json` 组件中的 cJSON 解析 JSON。
 - Checkpoint A 已完成：协议基础设施已与冻结文档的 512 bytes JSON 正文上限对齐。
 - 当前固件代码中的串口 JSON 正文最大长度为：`SERIAL_TRANSPORT_MAX_JSON_LENGTH = 512`。
@@ -65,7 +82,7 @@
 - 已完成 Checkpoint A 嵌入式代码审查与最小修复。
 - `serial_transport` 已区分：暂时无数据、正在组帧、完整帧、超长帧、读取错误。
 - `app_main` 已避免对每个已接收字节额外固定延时，只在无数据或读取错误时短暂让出 CPU。
-- `protocol` 已使用 cJSON 严格解析 JSON，并拒绝非对象 JSON 根节点。
+- `protocol` 在 cJSON 前执行严格 JSON token 词法校验，再由 cJSON 检查结构，并拒绝非对象 JSON 根节点。
 - 16MB Flash 配置已对齐 N16R8 真实硬件。
 - ESP32-S3 第一次真机 bring-up 已完成。
 - `idf.py build` 已在当前工程成功执行。
@@ -78,7 +95,11 @@
 - 真机 `ping seq=2 -> pong seq=2` 已验证成功。
 - `ping/pong` 已从“编译验证”升级为“真机验证通过”。
 - 当前 ESP_LOG 与协议 JSON 共用 UART0 / CH340 / COM4。
-- 临时单电机 TMC2209 STEP/DIR bring-up 已完成真机验证；当前固件保留等价的一次性测试流程并改由 RMT 执行，不是正式 motion controller。
+- 当前未提交固件已通过真机 USB-only 启动：无 panic/watchdog、无自动运行旧 motor harness；session temporary zero=0 steps、EN HIGH，等待协议命令。
+- Windows Character Dock 客户端通过 COM7 与当前新固件完成真实 Ping/Pong。桌面端目前仍只发送 ping，没有 motion/stop 控件。
+- Protocol V0.1 yaw motion 与 RMT executor/TMC2209/42BYGH34-401A 的真实单轴纵向验证通过：18 deg/s 下 0°->约 +45°->0°，分别是 +400 与 -400 pulses；按人工参考线观察，属于 open-loop 近似角度。
+- 新控制路径的 stop 真机通过：yaw +90° @ 18 deg/s 约 1.5 秒时 stop，收到 ack，STEP LOW，EN unchanged，位置标记 UNKNOWN；停止后没有继续发送 motion。
+- 历史临时单电机 TMC2209 STEP/DIR bring-up 已完成真机验证；本阶段正常启动路径已移除自动测试流程，改为等待串口 motion/stop。
 - 独立 `stepper_executor`：ESP-IDF v5.5.5 非 DMA RMT TX、`mem_block_symbols = 48`、每脉冲可变周期、固定 10 us STEP HIGH；当前仅实例化 yaw。根据用户 2026-10-02 真机报告，正反各 800 pulses（约 1/4 圈）、1/16 microstep、200/400/200 加减速、160 -> 500 -> 160 pps 均通过；当前测试条件下运动丝滑、无明显声音，与旧 `esp_rom_delay_us()` bring-up 表现一致。
 - UART/Protocol 与 RMT 并发已按用户最新报告真机通过：5 对正反动作中发送 ping seq=1/2/3，三次均在对应 `RMT motion complete` 前返回 pong；示例约 10 ms 后 protocol 收到 ping 并立即响应。forward、reverse、下一次 forward 均成功，电机继续无明显声音、丝滑运行，无观察到卡顿。
 - 单轴 `stop` / restart 已按用户 2026-10-02 报告通过真机验收：运动中发送 `{"type":"stop","seq":12}`，收到对应 `ack`；原 800-pulse 动作提前停止，日志确认 STEP LOW、EN 状态不变（保持励磁）。约 5 秒静止后只执行新的 80-pulse、160 pps 动作，动作正常；未观察到旧 transaction 恢复或重放，最后 cleanup 将驱动禁用。日志时间点和硬件观察记录见 `docs/DECISIONS.md`。
@@ -90,15 +111,14 @@
 
 ## 当前未完成
 
-- Motion Protocol V0.1 仅已接入 `stop` 与其 ack；`motion` / `status` / `home` 及完整控制器闭环未实现。
+- Motion Protocol V0.1 的 yaw-only `motion`/ack 已接入并完成单轴真实硬件验证；status/home 和完整控制器闭环尚未完成。
 - 未实现虚拟 yaw / pitch / roll 状态。
-- 未实现 `motion` 请求处理。
-- 未实现 motion/home 的 `ack` 响应；stop ack 已实现。
+- home ack 未实现。
 - 未实现 `status` 响应。
-- 未实现 motion 场景下的完整 `error` 校验闭环。
-- 桌面端 `move` 控制及桌面端到实体 yaw 的端到端联调尚未完成。
+- 已实现 yaw motion 输入校验；忙碌/位置未知/执行故障的协议拒绝表达仍待决。
+- 桌面端 `motion` 控制及桌面端到实体 yaw 的端到端联调尚未完成。
 - 未实现 `home` 请求处理。
-- 旧阻塞式、新 RMT 单轴 profile、UART/RMT 并发及 stop/restart 均已真机验证；尚未实现正式 `motion_controller`。
+- 新 motion_controller 的真实验证仅覆盖单轴 yaw、18 deg/s、人工 session zero、约 0°↔45°开环往返和运动中 stop；其他速度、负载、多轴和长期运行未验证。
 - 尚未验证带负载运动、多轴运动、长期运行、homing 或 TMC UART。
 - 尚未确定传感器及 homing 方案。
 - Electron 桌面端仅支持开发 Console 的串口/ping；电机命令及后续产品功能尚未实现。
@@ -106,9 +126,9 @@
 ## 当前正在进行
 
 - 旧单电机 STEP/DIR bring-up 与 1/16 静音对照已按用户报告通过真机验证。
-- 单轴 RMT executor 核心真机验收已完成，包含正反运动、加减速、运动期间 UART ping/pong、stop 与干净 restart。下一阶段记录为桌面端 -> Protocol V0.1 -> ESP32 -> yaw 单轴实体电机最小端到端联调；AS5600/位置反馈不是该阶段前置条件。
-- Desktop Device Console V0.1 已完成；本次仅覆盖端口枚举、连接、ping/pong 和断开，不进入电机联调。
-- 本轮未执行 flash/monitor，也未修改固件源码。真实硬件结果来自用户报告。
+- 单轴 RMT executor 核心真机验收已完成，包含正反运动、加减速、运动期间 UART ping/pong、stop 与干净 restart；当前 yaw-only motion/stop 也已限定条件真机验证。下一步先处理 stop/new-motion transaction race 和 busy/position UNKNOWN/不可表示低速的拒绝策略，再做桌面端 motion/stop 最小端到端控制；AS5600/位置反馈不是前置条件。
+- Desktop Device Console V0.1 已完成，仅覆盖端口枚举、连接、ping/pong 和断开；本轮不修改客户端。
+- 当前工作区包含未提交的 protocol/motion_controller/app_main 与输入校验修改；本轮所述新 motion/yaw 路径已由用户报告完成真实 flash 与硬件测试。B1/B2 输入完整性另有 15 项 host 测试通过；不据此声称物理串口边界已单独测试。
 
 ## 已验证：构建与代码
 
@@ -169,27 +189,28 @@
 
 - 时间：2026-10-02
 - Git 根目录：`D:\Des_Pet`
-- 最近一次已提交 checkpoint：`96090e7 feat(app): 初始化 Electron React 桌面客户端`
+- 最近一次已提交 checkpoint：`abbc443 feat(app): 完成设备串口控制台与真实 Ping 联调`
 - 远程仓库：`origin` 已配置为 `https://github.com/DEER-HUA/character-dock.git`
-- 当前 `main` 跟踪 `origin/main`；本次 Device Console 工作区改动尚未提交
+- 当前 `main` 跟踪 `origin/main`；本次 yaw motion 固件与文档改动尚未提交
 
 ## 已知问题
 
 - 当前固件工程中仍保留 ESP-IDF 示例遗留文件名 `pytest_hello_world.py` 和示例 README 内容，尚未整理为 Character Dock 专用说明。当前不影响构建，本次 Git 基线阶段不修改业务文件。
 - ESP-IDF 输出提示 `esp_blockdev` 目录没有 `CMakeLists.txt`，该提示来自当前 ESP-IDF 安装内容，目前不影响构建。
-- 当前 `motion_controller` 和 `safety_manager` 只是规划模块骨架，尚未接入运行逻辑。
+- `motion_controller` 已接入 yaw-only session-zero 控制；`safety_manager` 仍为骨架。位置未知/忙碌等协议语义尚未定义，不能自动恢复绝对位置。
+- stop/new motion transaction 通知竞态、busy / position UNKNOWN / 不可表示低速缺少冻结协议错误表达、EN hold/release 产品策略未冻结、executor error cleanup 边界未定，以及 wait 缺少总动作 timeout，均为已知问题。yaw 位置仅是 session 内 open-loop estimate；stop 后 position UNKNOWN，不保证位置准确。
 - 当前 ESP_LOG 与协议 JSON 共用 UART0 / COM4。基础 ping/pong 已验证可用；后续桌面端联调时需要注意日志和协议数据混在同一串口输出中。
 - PSRAM 8MB 已由 esptool 检测到，但工程当前未启用 PSRAM，也没有任何 PSRAM 业务逻辑。
 
 ## 下一步
 
-下一步最小建议：由用户在 USB-only 条件下人工复验 Console 的多次 Ping、断开/重连和 USB 拔出。之后再单独确认“桌面端 -> Protocol V0.1 -> ESP32 -> yaw”的电机联调范围与安全边界。
+下一步：checkpoint 当前 yaw motion、B1/B2 输入校验与真机结果；先处理 stop/new-motion transaction race，再明确 busy、position UNKNOWN、低速不可表示时的协议响应；随后进行桌面端 motion/stop 最小端到端控制。pitch/roll 不列为近期任务。
 
 ## 当前禁止事项
 
 当前限制：
 
-- 当前 GPIO/TMC2209 与 RMT 控制仅用于单轴执行层验证，不扩展成正式 motion controller。
+- 当前仅接入 yaw-only motion，禁止未经授权扩展 pitch/roll、闭环或其他控制能力。
 - 未经用户确认，不增加传感器/homing、多轴或长期运行功能。
 - Wi-Fi / BLE
 - OTA

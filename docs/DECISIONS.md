@@ -29,7 +29,7 @@
 - Git 根目录：`D:\Des_Pet`
 - `app`、`firmware`、`docs`、`hardware` 都属于同一个 Character Dock 仓库。
 - 远程仓库 `origin` 已绑定到 `https://github.com/DEER-HUA/character-dock.git`。
-- 当前 `main` 跟踪 `origin/main`；最近已提交 checkpoint 为 `96090e7`（桌面客户端初始化）。
+- 当前 `main` 跟踪 `origin/main`；最近已提交 checkpoint 为 `abbc443`（Device Console 与真实 Ping）。
 - 不使用 force push 或重写历史。
 - ESP-IDF `sdkconfig` 保留版本管理，不加入忽略规则。
 
@@ -49,7 +49,7 @@
 - 一条 JSON 消息占一行。
 - 每条消息以 `\n` 结束。
 - 不使用“延时多少毫秒就认为一帧结束”的方式。
-- 当前已实现 `ping -> pong` 及最小单轴 `stop -> ack` 接线；motion/status/home 未接入。
+- 当前已实现并真机验证 `ping -> pong`、单轴 yaw-only `motion -> ack` 与 `stop -> ack`；status/home 未接入。
 - JSON 解析使用 ESP-IDF 自带 `json` 组件中的 cJSON。
 - 不引入不必要的大型第三方 JSON 库。
 - 单条 JSON 正文本身最大长度：512 UTF-8 bytes。
@@ -63,7 +63,7 @@
 ## Motion Protocol V0.1
 
 - Motion Protocol V0.1 已冻结，协议依据为 `docs/PROTOCOL_V0.1.md`。
-- 当前只冻结协议文档，不代表固件已实现 motion controller。
+- 协议文档已冻结；单轴 yaw-only controller 已实现并通过本阶段限定的真实硬件验证，不代表闭环定位或完整产品控制器已验证。
 - `motion_id` 必填，长度为 1 到 32 ASCII bytes。
 - `motion_id` 只允许 `A-Z`、`a-z`、`0-9`、`_`、`-`、`.`。
 - `target_deg` 必填，单位为度，表示相对当前设备零点的绝对目标角度。
@@ -78,6 +78,8 @@
 - `duration_too_short` 是预留错误码，V0.1 虚拟 controller 当前不产生该错误。
 
 ## 已约定 motion 字段
+
+本轮没有修改协议字段、消息格式、范围或错误码。
 
 后续 `motion` 相关协议字段已经约定如下，不要擅自改名或改变含义：
 
@@ -104,8 +106,41 @@
 - 协议 stop 与 disable driver 分开：成功 stop 只停止 STEP，运动时 EN 仍为 LOW 保持励磁；测试 cleanup 可 EN HIGH，底层故障保留断励磁的安全路径。没有编码器，不承诺实际位置反馈或失步检测。
 - 当前 stop 测试中，电机任务在 RMT 中断分配的 CPU 核上独占 executor；protocol 经注册的接受回调通知该任务，ack 只表示已接受。用户报告的真机日志：10809 ms motion active，11099 ms stop received/accepted，11109 ms stopped（STEP LOW、driver enable unchanged）并 armed restart；16119 ms 开始新的同方向 80 pulses/160 pps，16639 ms 完成，17639 ms cleanup 后 driver disabled。实物观察为原 800-pulse 动作提前停止、静止约 5 秒、EN 保持励磁，之后只有新约 9°动作；没有旧 transaction 恢复或重放。该自动 restart 仅为本轮 harness 验收步骤，不是协议 stop 的自动恢复语义。
 - RMT 运动期间 UART/Protocol 并发已真机通过：5 对正反动作期间发送 ping seq=1/2/3，均在相应 motion complete 前返回 pong；电机运行无明显噪声，未观察到卡顿或异常声音。
-- 单轴 RMT executor 核心验收已完成。下一阶段为桌面端 -> Protocol V0.1 -> ESP32 -> yaw 单轴实体电机最小端到端联调；AS5600/位置反馈不作为该阶段前置条件。带负载、多轴、长期运行、RMT sync manager、DMA、pitch/roll、homing 与 TMC UART 仍未验证。
+- 单轴 RMT executor 核心验收已完成，且 yaw-only motion/stop 已按限定条件真机验证。下一步先处理 stop/new-motion transaction race 和 busy/position UNKNOWN/不可表示低速的拒绝策略，再做桌面端 motion/stop 最小端到端控制；AS5600/位置反馈不是前置条件。带负载、多轴、长期运行、RMT sync manager、DMA、pitch/roll、homing 与 TMC UART 仍未验证。
 - 正式 STEP 执行层先采用 ESP-IDF 5.5.5 的非 DMA RMT TX，每轴一个 channel、48 symbols；本轮只实例化 yaw。ESP32-S3 有 4 个 TX 候选通道，第四个暂预留；这不冻结另外两轴的 GPIO 或电机。
+
+## yaw session-zero 接入决定（2026-10-02）
+
+- 正常启动移除自动运动/restart harness，初始化后 EN HIGH、STEP idle LOW，等待串口命令；已验证 executor 原样复用，由一个固定到 RMT 初始化核的 worker 独占 init 后的调用。
+- 3200 pulses/rev，整数绝对 target_steps 和 delta_steps；启动软件位置暂为 0，只有 executor 正常 wait 完成才提交目标。该位置是开环 session 估计，不是物理绝对位置或失步检测。
+- 正 delta 用已验证 DIR LOW，负 delta 用 DIR HIGH；仅称 positive/negative yaw，不冻结产品 left/right。
+- speed_dps 决定请求 pps；复用按 pulse index 线性加速和镜像减速，最多 200 pulses/ramp，短动作按 pulse count 缩短；<=160 pps 使用请求速率，不静默提速。duration_ms 仅校验和记录预算，不反推轨迹、不产生 reserved duration_too_short。
+- 每次只有一笔已接受事务，无命令队列。UART/protocol 不等待运动完成；worker 以短 wait 检查 executor 完成及 stop 通知。
+- 截断 stop 后软件位置失效，不估算剩余/已发 STEP，不把 target 当 current。成功 stop 保持 EN；正常完成也保持 enable holding；executor 故障尝试 stop 并禁用 driver。
+- 未输出 STEP 的取消不必失效位置；stop 时若 executor 已明确正常完成，可提交已完成目标。其他部分运动均保守标记 unknown。
+- busy/位置未知/故障/现有 RMT 周期无法表示的有效速度等拒绝只记录内部日志，不启动、不 ack、不冒用 frozen error code。V0.1 如何表达这些拒绝尚待决定；此为安全暂停行为，客户端可能超时，不是新增协议语义。
+- 现有 executor 的最大 period 为 32777 us；极低 speed_dps 虽通过协议范围校验，实际周期可能不可表示（约 <3.43 deg/s）。不修改协议范围或重构 executor；完整低速支持及拒绝响应留待后续决策。
+- 真实硬件验收（用户 2026-10-02 报告）：当前未提交固件成功 flash 到 ESP32-S3；USB-only 启动无 panic/watchdog、无自动旧 harness，temporary zero=0、EN HIGH、等待协议命令。Windows 客户端经 COM7 对这份固件真实 Ping/Pong 成功。
+- 正式 yaw motion 真机结果：18 deg/s 时从人工 session 0°请求 +45°，target_steps=400、delta=+400，电机平稳转动约 45°；不重启请求 0°，delta=-400，平稳回到人工参考线附近。这是 open-loop session estimate + 人工参考线观察，不是编码器反馈或精确绝对角测量。
+- 正式 stop 真机结果：重启并重新建立 session zero，请求 +90° @ 18 deg/s，约 1.5 秒后 stop；收到 stop ack，电机明显提前停止，日志为 STEP LOW、EN unchanged、position UNKNOWN，随后未再发送 motion。
+- 上述仅验证 18 deg/s 测试点。pitch/roll、三轴同步、所有 speed_dps 范围、带负载及长期运行均未验证；AS5600/homing 未实现。
+- 仓库外一次性诊断固件验证 VIO=3.3V、VM=24V、EN 与 DIR 电气链、GPIO4 至 TMC STEP 连通，以及普通 GPIO 直接输出 133 pulses 可驱动电机。仅记为硬件排查证据，不属于正式产品功能验收。
+
+## 输入完整性修复（2026-10-02）
+
+- LF 仍是唯一帧结束标记；只移除 LF 前一个结尾 CR，正文 CR 不删除。冻结协议文件没有“正文任意 CR 都忽略”的规定，本次不修改协议文档定义。
+- 原始 NUL 使当前整帧无效，直到 LF 都不解析任何前缀；上层用已有 `invalid_json`、`seq:null` 响应。超过 512-byte 正文仍使用 `message_too_large`；512-byte 正文加 CRLF 不误报超长。
+- 保留现有 cJSON 作为结构解析/DOM，在其前增加独立严格 JSON token 词法校验，不修改 ESP-IDF 自带 cJSON、不增加 JSON 库或协议错误码。
+- 主机软件测试使用真实 transport/protocol/validator、安装中的 cJSON、内存 UART shim 和接受回调计数；临时 TinyCC 仅为测试工具，不是固件依赖。15 项测试及 build/size 通过；物理串口下的 raw NUL/CR/长度边界仍需独立复验。
+
+## 仍待处理的控制边界
+
+- stop/new-motion transaction race 尚未解决。
+- busy、position UNKNOWN、低速不可表示等请求拒绝没有冻结协议错误表达；不得新增或借用错误码。
+- EN hold/release 产品策略尚未冻结；executor error cleanup 边界仍待处理。
+- wait 没有总动作 timeout。
+- yaw 位置仅是 session 内 open-loop estimate；stop 后位置 UNKNOWN，禁止称位置仍准确。
+- pitch/roll、三轴并发/sync、AS5600/homing 未实现或未验证；编码器闭环和精确绝对角度未验证。
 
 ## 运动轴命名
 

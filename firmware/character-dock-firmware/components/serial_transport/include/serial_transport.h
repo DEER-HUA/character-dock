@@ -13,6 +13,7 @@ typedef enum {
     SERIAL_TRANSPORT_READ_LINE,
     SERIAL_TRANSPORT_READ_LINE_TOO_LARGE,
     SERIAL_TRANSPORT_READ_ERROR,
+    SERIAL_TRANSPORT_READ_INVALID_FRAME,
 } serial_transport_read_result_t;
 
 void serial_transport_init(void);
