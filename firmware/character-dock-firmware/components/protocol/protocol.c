@@ -8,6 +8,14 @@
 
 static const char *TAG = "protocol";
 static const char *s_firmware_version = "0.1.0";
+static protocol_stop_handler_t s_stop_handler;
+static void *s_stop_context;
+
+void protocol_set_stop_handler(protocol_stop_handler_t handler, void *context)
+{
+    s_stop_handler = handler;
+    s_stop_context = context;
+}
 
 static bool protocol_is_integer_number(const cJSON *item)
 {
@@ -212,6 +220,23 @@ bool protocol_build_response(const char *line, char *response, size_t response_s
         const bool ok = protocol_build_pong(seq, response, response_size);
         cJSON_Delete(root);
         return ok;
+    }
+
+    if (strcmp(type->valuestring, "stop") == 0 && s_stop_handler != NULL) {
+        // Prepare the response before invoking the controller acceptance hook.
+        const int written = snprintf(response, response_size,
+                                     "{\"type\":\"ack\",\"seq\":%d,\"request_type\":\"stop\"}", seq);
+        if (written <= 0 || (size_t)written >= response_size) {
+            cJSON_Delete(root);
+            return false;
+        }
+        const bool accepted = s_stop_handler(s_stop_context);
+        cJSON_Delete(root);
+        if (!accepted) {
+            return protocol_build_error_response(true, seq, "unknown_type",
+                                                 "stop controller is unavailable", response, response_size);
+        }
+        return true;
     }
 
     ESP_LOGW(TAG, "unsupported command type: %s", type->valuestring);

@@ -1,6 +1,6 @@
 # Character Dock 项目状态
 
-更新时间：2026-09-25
+更新时间：2026-10-02
 
 ## 当前环境版本
 
@@ -48,7 +48,7 @@
 - `serial_transport` 和 `protocol` 已完成职责拆分：
   - `serial_transport` 只负责串口收发和按行组帧。
   - `protocol` 只负责解析消息内容和生成响应字符串。
-  - `app_main` 只负责初始化、循环读取、调用协议层、发送响应。
+  - `app_main` 负责初始化、启动独立单轴测试任务、循环读取、调用协议层、发送响应；串口与协议只由 `app_main` 处理。
 - 已使用 ESP-IDF 自带 `json` 组件中的 cJSON 解析 JSON。
 - Checkpoint A 已完成：协议基础设施已与冻结文档的 512 bytes JSON 正文上限对齐。
 - 当前固件代码中的串口 JSON 正文最大长度为：`SERIAL_TRANSPORT_MAX_JSON_LENGTH = 512`。
@@ -74,7 +74,10 @@
 - 真机 `ping seq=2 -> pong seq=2` 已验证成功。
 - `ping/pong` 已从“编译验证”升级为“真机验证通过”。
 - 当前 ESP_LOG 与协议 JSON 共用 UART0 / CH340 / COM4。
-- 临时单电机 TMC2209 STEP/DIR bring-up 已完成真机验证；当前固件保留一次性 bring-up 代码，不是正式 motion controller。
+- 临时单电机 TMC2209 STEP/DIR bring-up 已完成真机验证；当前固件保留等价的一次性测试流程并改由 RMT 执行，不是正式 motion controller。
+- 独立 `stepper_executor`：ESP-IDF v5.5.5 非 DMA RMT TX、`mem_block_symbols = 48`、每脉冲可变周期、固定 10 us STEP HIGH；当前仅实例化 yaw。根据用户 2026-10-02 真机报告，正反各 800 pulses（约 1/4 圈）、1/16 microstep、200/400/200 加减速、160 -> 500 -> 160 pps 均通过；当前测试条件下运动丝滑、无明显声音，与旧 `esp_rom_delay_us()` bring-up 表现一致。
+- UART/Protocol 与 RMT 并发已按用户最新报告真机通过：5 对正反动作中发送 ping seq=1/2/3，三次均在对应 `RMT motion complete` 前返回 pong；示例约 10 ms 后 protocol 收到 ping 并立即响应。forward、reverse、下一次 forward 均成功，电机继续无明显声音、丝滑运行，无观察到卡顿。
+- 单轴 `stop` / restart 已按用户 2026-10-02 报告通过真机验收：运动中发送 `{"type":"stop","seq":12}`，收到对应 `ack`；原 800-pulse 动作提前停止，日志确认 STEP LOW、EN 状态不变（保持励磁）。约 5 秒静止后只执行新的 80-pulse、160 pps 动作，动作正常；未观察到旧 transaction 恢复或重放，最后 cleanup 将驱动禁用。日志时间点和硬件观察记录见 `docs/DECISIONS.md`。
 - 1/8 microstep 对照：每方向 400 pulses，accel/cruise/decel 为 100/200/100，速度 80 -> 250 -> 80 pps；正反向各约 1/4 圈，加减速降低启停冲击，运行仍有轻微沙沙/电磁颗粒感。
 - 1/16 microstep 对照：每方向 800 pulses，accel/cruise/decel 为 200/400/200，速度 160 -> 500 -> 160 pps，STEP HIGH 10 us，按速度计算 pulse 周期；正反向使用同一 profile。
 - 1/16 对照的真实结果：运动正常，启动、运行、减速/停止基本听不到声音，静音表现明显优于 1/8；当前记录为单电机 bring-up 的“已真机验证候选基线”，不是最终产品参数。
@@ -83,24 +86,24 @@
 
 ## 当前未完成
 
-- 未在固件代码中实现 Motion Protocol V0.1 的 `motion` / `ack` / `status` / `stop` / `home` 闭环。
+- Motion Protocol V0.1 仅已接入 `stop` 与其 ack；`motion` / `status` / `home` 及完整控制器闭环未实现。
 - 未实现虚拟 yaw / pitch / roll 状态。
 - 未实现 `motion` 请求处理。
-- 未实现 `ack` 响应。
+- 未实现 motion/home 的 `ack` 响应；stop ack 已实现。
 - 未实现 `status` 响应。
 - 未实现 motion 场景下的完整 `error` 校验闭环。
-- 未实现 `stop` 请求处理。
+- 桌面端 `move` 控制及桌面端到实体 yaw 的端到端联调尚未完成。
 - 未实现 `home` 请求处理。
-- 临时 bring-up 代码使用 `esp_rom_delay_us()` 阻塞产生 STEP 脉冲；尚未实现正式 `motion_controller`。
+- 旧阻塞式、新 RMT 单轴 profile、UART/RMT 并发及 stop/restart 均已真机验证；尚未实现正式 `motion_controller`。
 - 尚未验证带负载运动、多轴运动、长期运行、homing 或 TMC UART。
 - 尚未确定传感器及 homing 方案。
 - 未修改 Electron 桌面端。
 
 ## 当前正在进行
 
-- 当前单电机 STEP/DIR bring-up 与 1/16 静音对照已按用户报告通过真机验证。
-- 当前没有正在进行的功能开发任务；bring-up 仍为临时代码，下一阶段范围待用户决定。
-- 不据此选择传感器/homing 方案，也不自动开始正式 `motion_controller`。
+- 旧单电机 STEP/DIR bring-up 与 1/16 静音对照已按用户报告通过真机验证。
+- 单轴 RMT executor 核心真机验收已完成，包含正反运动、加减速、运动期间 UART ping/pong、stop 与干净 restart。下一阶段记录为桌面端 -> Protocol V0.1 -> ESP32 -> yaw 单轴实体电机最小端到端联调；AS5600/位置反馈不是该阶段前置条件。
+- 本轮仅同步文档；未执行 flash/monitor，也未修改固件源码。真实硬件结果来自用户报告。
 
 ## 已验证：构建与代码
 
@@ -109,6 +112,7 @@
 - CMake / Ninja / link 流程。
 - `protocol` / `serial_transport` 代码结构。
 - 512 bytes JSON 正文、513 bytes C buffer、超长帧丢弃恢复等静态边界逻辑。
+- 新 RMT executor、yaw 测试程序及 stop/restart harness 已通过 `idf.py build`；构建验证与下方用户报告的真机验收分别记录。
 
 ## 已验证：真实硬件
 
@@ -125,6 +129,9 @@
 - TMC2209 VM 约 24V、VIO 3.3V、与 ESP32 共地，PDN/CLK 接 GND、USART 未使用；MS1/MS2 均为 HIGH，对应当前 1/16 microstep 实测。
 - 电机绕组和相线：黑-红约 2.4Ω、绿-蓝约 2.4Ω、其余组合 OL；M1A=黑、M1B=红、M2A=绿、M2B=蓝。
 - 1/8 与 1/16 A/B 对照的角度、脉冲数、速度曲线及声音结果，详见“当前已完成”。
+- RMT 单轴正反各约 1/4 圈、1/16 microstep、160 -> 500 -> 160 pps 加减速，表现与旧阻塞式测试一致（用户报告）。
+- RMT 运动期间 UART/Protocol ping seq=1/2/3 均及时返回对应 pong，全部早于该段 motion complete；正反运动无异常噪声或卡顿（用户报告）。
+- RMT stop/restart 真机验收（用户报告）：stop seq=12 收到 ack；运动约 290 ms 后请求被接受，约 10 ms 后记录停止且 STEP LOW、EN 不变；原动作未跑完。保持静止约 5 秒后只执行新 80-pulse/160 pps 动作（约 9°），动作正常；无旧 transaction 重放，最终 cleanup 禁用驱动。
 
 ## 尚未验证
 
@@ -135,27 +142,29 @@
 - TMC UART。
 - PSRAM 功能启用与运行时使用。
 - 1/16 候选参数作为最终产品参数的适用性。
+- 逻辑分析仪下 STEP 时序与精确脉冲数测量。
+- RMT sync manager 真机测试、DMA、pitch/roll、AS5600/位置反馈、homing 与 TMC UART。
 
 ## 最近一次成功 build/test
 
-- 时间：2026-09-25
+- 时间：2026-10-02
 - 工程目录：`D:\Des_Pet\firmware\character-dock-firmware`
 - 最近执行：
+  - `git diff --check`
   - `idf.py build`
-  - 用户报告的单电机 1/8 与 1/16 microstep A/B 真机测试
-  - 此前已独立完成的真机 boot / monitor / ping-pong 验证（2026-09-12）
+  - RMT 单轴运动、UART 并发、stop/restart 真机结果来自用户 2026-10-02 报告
 - 结果：
-  - build 成功，构建末尾出现 `Project build complete.`；此结果仅代表编译/链接成功。
+  - build 成功，构建末尾出现 `Project build complete.`；这仅代表固件编译/链接通过，不替代真机验证。
   - ESP32-S3 启动和 `seq=1`、`seq=2` ping/pong 的真机结果来自此前独立硬件验证。
-  - 单电机与 1/16 A/B 的真机结果来自用户报告；本次 checkpoint 不执行 flash 或 monitor。
+  - 单轴 RMT 基础运动、UART 并发、stop/restart 已由用户报告真机通过；本次 checkpoint 不执行 flash 或 monitor。
 
 ## 最近一次 Git checkpoint
 
 - 时间：2026-09-25
 - Git 根目录：`D:\Des_Pet`
-- 最近一次已提交 checkpoint：`a1db772 test(firmware): verify ESP32-S3 ping pong on hardware`
+- 最近一次已提交 checkpoint：`912f4ca feat(firmware): verify TMC2209 single-motor bring-up`
 - 远程仓库：`origin` 已配置为 `https://github.com/DEER-HUA/character-dock.git`
-- 当前 `main` 与 `origin/main` 指向 `a1db772`；本次工作区改动尚未提交
+- 当前 `main` 跟踪 `origin/main`；本次及此前 RMT 工作区改动尚未提交
 
 ## 已知问题
 
@@ -167,13 +176,13 @@
 
 ## 下一步
 
-等待用户确定下一阶段范围。单电机 1/16 profile 只作为经真机验证的候选基线；负载、多轴、长期运行、homing 及传感器方案仍待验证或决定，不自动开始正式 motion controller。
+下一阶段：进行“桌面端 -> Protocol V0.1 -> ESP32 -> yaw 单轴实体电机”的最小端到端联调。AS5600/位置反馈不是该阶段前置条件。开始前应先明确桌面端当前状态、motion 请求到固件执行路径及该阶段安全边界；不据此宣称 pitch/roll、正式完整 motion_controller 或闭环位置反馈已完成。
 
 ## 当前禁止事项
 
 当前限制：
 
-- 现有 GPIO/TMC2209 控制仅用于临时单电机 bring-up，不扩展成正式 motion controller。
+- 当前 GPIO/TMC2209 与 RMT 控制仅用于单轴执行层验证，不扩展成正式 motion controller。
 - 未经用户确认，不增加传感器/homing、多轴或长期运行功能。
 - Wi-Fi / BLE
 - OTA

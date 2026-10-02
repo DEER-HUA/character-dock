@@ -1,6 +1,6 @@
 # Character Dock 下一步任务
 
-更新时间：2026-09-25
+更新时间：2026-10-02
 
 状态标记只使用：
 
@@ -31,7 +31,13 @@
 | DONE | 单电机 TMC2209 standalone STEP/DIR bring-up | GPIO4/5/6、EN 安全电平、正确绕组相序、正反转已完成真机验证 |
 | DONE | 1/8 与 1/16 microstep A/B 测试 | 1/16、800 pulses、200/400/200、160 -> 500 -> 160 pps 静音表现优于 1/8；记录为候选基线 |
 | DONE | 10 秒启动安全等待验证 | 等待日志 10/8/6/4/2 秒；GPIO6/EN 约 3.28V，等待期间无 STEP 脉冲 |
-| TODO | 由用户确定下一阶段任务 | 不预设传感器/homing 方案，不自动实现正式 motion controller |
+| DONE | 单轴 RMT STEP 执行层编译验证 | yaw 一轴、48-symbol 非 DMA RMT、800-pulse profile、完成通知与 stop；`fullclean + build` 成功，不等于真机验证 |
+| DONE | 单轴 RMT 真机基础运动验证 | 用户报告 ESP-IDF 5.5.5 非 DMA RMT TX、48 symbols、STEP HIGH 10 us；正反各 800 pulses 约 1/4 圈，1/16、200/400/200、160 -> 500 -> 160 pps 均通过，当前测试条件下丝滑且无明显声音 |
+| DONE | UART/RMT 并发测试 harness 编译准备 | 独立电机测试任务执行 5 对有限 800-pulse profile，app_main 持续处理原 UART/NDJSON/protocol；`idf.py build` 成功 |
+| DONE | UART/RMT 并发真机验收 | 用户报告 seq=1/2/3 均在对应 motion complete 前返回 pong；forward/reverse/下一次 forward 均正常，电机无声丝滑，无观察到卡顿 |
+| DONE | 最小单轴 stop/restart 实现与编译 | stop/ack 接线、单任务操作 RMT、STEP 显式 LOW、保持 EN、干净新事务；`idf.py build` 成功 |
+| DONE | 单轴 stop 与 clean restart 真机验收 | 运动期间 stop seq=12 收到 ack，原 800-pulse 事务提前停止，STEP LOW 且 EN 保持；静止约 5 秒后新的 80-pulse/160 pps 动作正常，无旧 transaction 重放，最终 cleanup 禁用驱动 |
+| TODO | 桌面端 -> Protocol V0.1 -> ESP32 -> yaw 单轴实体电机最小端到端联调 | 桌面端请求经冻结协议到达 ESP32，并驱动 yaw 单轴实体电机；AS5600/位置反馈不是前置条件；开始前明确桌面端现状、控制路径与安全边界 |
 
 ## 暂不开始的任务
 
@@ -39,6 +45,6 @@
 | --- | --- | --- |
 | BLOCKED | 实现正式 `motion_controller` | 等待用户确认下一阶段范围；当前代码仍是临时单电机 bring-up |
 | BLOCKED | 实现 Motion Protocol V0.1 虚拟三轴状态 | 等待用户明确确认进入下一阶段 |
-| BLOCKED | 实现 `ack` / `status` / `stop` / `home` / `error` 最小逻辑 | 等待用户明确重新进入 Checkpoint B / C |
+| BLOCKED | 实现 motion/home ack、status、home 与完整 error 逻辑 | stop/ack 已按单轴验收范围接入，其余等待用户安排 |
 | BLOCKED | 确定传感器与 homing 方案 | 尚未完成系统需求评估，由用户后续决定 |
-| BLOCKED | Electron 端串口对接 | 等待用户安排桌面端与固件端联调阶段 |
+| BLOCKED | Electron 端串口对接的产品化完善 | 进入端到端阶段前先确认桌面端现状与本阶段范围；不阻止按最小范围开展联调 |

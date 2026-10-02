@@ -8,7 +8,11 @@
 #define PROTOCOL_MAX_MOTION_ID_LENGTH 32
 #define PROTOCOL_SEQ_MAX 2147483647
 
+typedef bool (*protocol_stop_handler_t)(void *context);
+
 void protocol_init(const char *firmware_version);
+// Configure once before handling requests; acceptance does not mean motion completion.
+void protocol_set_stop_handler(protocol_stop_handler_t handler, void *context);
 bool protocol_build_response(const char *line, char *response, size_t response_size);
 bool protocol_build_error_response(bool has_seq,
                                    int seq,

@@ -1,6 +1,6 @@
 # Character Dock 已定决策
 
-更新时间：2026-09-25
+更新时间：2026-10-02
 
 本文档记录已经定死的重要决定。后续 Agent 不要随意推翻；如确实需要改变，必须先向用户说明影响并获得明确确认。
 
@@ -37,7 +37,7 @@
 - 一条 JSON 消息占一行。
 - 每条消息以 `\n` 结束。
 - 不使用“延时多少毫秒就认为一帧结束”的方式。
-- 当前唯一已实现协议：`ping -> pong`。
+- 当前已实现 `ping -> pong` 及最小单轴 `stop -> ack` 接线；motion/status/home 未接入。
 - JSON 解析使用 ESP-IDF 自带 `json` 组件中的 cJSON。
 - 不引入不必要的大型第三方 JSON 库。
 - 单条 JSON 正文本身最大长度：512 UTF-8 bytes。
@@ -88,15 +88,22 @@
 - 错误按黑/绿、红/蓝分相时出现明显振动；DIR 仍能从 0V 切换到 3.3V。修正为黑/红一相、绿/蓝一相后正反转正常，异常抖动和明显噪声消失。
 - 1/8 与 1/16 A/B 测试保持近似相同机械角度和机械速度：1/8 为每方向 400 pulses、100/200/100、80 -> 250 -> 80 pps；1/16 为每方向 800 pulses、200/400/200、160 -> 500 -> 160 pps。
 - 1/16 + 简单加减速在当前单电机测试中运动正常，启动、运行、减速/停止基本听不到声音，实测静音表现优于 1/8。该参数仅为“已真机验证候选基线”，不是最终产品参数或不可更改决定。
-- 当前 STEP 脉冲由临时 bring-up 代码使用 `esp_rom_delay_us()` 阻塞产生；尚未验证负载、多轴、长期运行、homing 或 TMC UART，不代表正式运动控制实现。
+- 旧 1/16 阻塞式 bring-up、新 RMT 单轴正反转/加减速、UART/RMT 并发及 stop/restart 均已按用户报告通过真机验证。RMT 基线为 ESP-IDF 5.5.5、非 DMA、48 symbols、STEP HIGH 10 us；每方向 800 pulses、200/400/200、160 -> 500 -> 160 pps。此为当前单轴候选基线，不是最终产品参数。
+- 协议 stop 与 disable driver 分开：成功 stop 只停止 STEP，运动时 EN 仍为 LOW 保持励磁；测试 cleanup 可 EN HIGH，底层故障保留断励磁的安全路径。没有编码器，不承诺实际位置反馈或失步检测。
+- 当前 stop 测试中，电机任务在 RMT 中断分配的 CPU 核上独占 executor；protocol 经注册的接受回调通知该任务，ack 只表示已接受。用户报告的真机日志：10809 ms motion active，11099 ms stop received/accepted，11109 ms stopped（STEP LOW、driver enable unchanged）并 armed restart；16119 ms 开始新的同方向 80 pulses/160 pps，16639 ms 完成，17639 ms cleanup 后 driver disabled。实物观察为原 800-pulse 动作提前停止、静止约 5 秒、EN 保持励磁，之后只有新约 9°动作；没有旧 transaction 恢复或重放。该自动 restart 仅为本轮 harness 验收步骤，不是协议 stop 的自动恢复语义。
+- RMT 运动期间 UART/Protocol 并发已真机通过：5 对正反动作期间发送 ping seq=1/2/3，均在相应 motion complete 前返回 pong；电机运行无明显噪声，未观察到卡顿或异常声音。
+- 单轴 RMT executor 核心验收已完成。下一阶段为桌面端 -> Protocol V0.1 -> ESP32 -> yaw 单轴实体电机最小端到端联调；AS5600/位置反馈不作为该阶段前置条件。带负载、多轴、长期运行、RMT sync manager、DMA、pitch/roll、homing 与 TMC UART 仍未验证。
+- 正式 STEP 执行层先采用 ESP-IDF 5.5.5 的非 DMA RMT TX，每轴一个 channel、48 symbols；本轮只实例化 yaw。ESP32-S3 有 4 个 TX 候选通道，第四个暂预留；这不冻结另外两轴的 GPIO 或电机。
 
 ## 运动轴命名
 
 后续运动轴概念：
 
-- `yaw`：左右旋转
-- `pitch`：前后倾斜
-- `roll`：左右倾斜
+- `yaw`：底部水平旋转关节，带动上方整个机构
+- `pitch`：中部前后倾关节
+- `roll`：上部左右倾关节
+
+协议 V0.1 中各轴表示串联机械关节自身相对设备零点的角度，而非世界坐标系最终姿态的 Euler angles。本轮不做逆运动学或机构补偿；不改变冻结协议字段及范围。
 
 实现顺序建议：
 
