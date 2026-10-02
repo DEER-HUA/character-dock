@@ -11,6 +11,14 @@
 - 当前固件工程路径：`D:\Des_Pet\firmware\character-dock-firmware`
 - 不重新安装环境，不擅自更换 ESP-IDF 版本。
 
+## 桌面客户端
+
+- 桌面端自行开发，不基于现有桌宠项目 fork。
+- 技术栈采用 Electron、React、TypeScript；React 仅运行在 renderer。
+- 使用 electron-vite 管理 main、preload、renderer 的本地开发构建，避免额外并行启动器依赖。
+- Electron main 后续负责串口和系统能力；preload 仅暴露最小安全 IPC；renderer 不直接访问串口或 Node API。
+- BrowserWindow 使用 `contextIsolation: true`、`nodeIntegration: false`。初始化阶段 preload 不暴露 API，也不实现串口或设备功能。
+
 ## 仓库结构
 
 - 采用单仓库 monorepo。

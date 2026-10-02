@@ -30,6 +30,8 @@
 - 已在 `D:\Des_Pet` 建立单仓库 monorepo Git 基线。
 - 已建立根目录 `.gitignore`，忽略 ESP-IDF build、Node 依赖、Electron/Vite 构建产物、Python 缓存、系统临时文件、IDE 临时文件和日志。
 - 已创建 `app` 和 `hardware` 目录占位，当前业务代码仍只在 `firmware` 和 `docs` 中。
+- 已在 `app` 初始化最小 Electron + React + TypeScript 桌面端骨架，划分 `src/main`、`src/preload`、`src/renderer`；`npm install` 和 `npm run dev` 成功，Windows 上实际启动了标题为 `Character Dock` 的 Electron 窗口。
+- Electron BrowserWindow 已启用 `contextIsolation`，并关闭 renderer 的 `nodeIntegration`；preload 暂不暴露 IPC API。
 - 已从 ESP-IDF 官方 `hello_world` 示例正规化为 Character Dock 固件工程。
 - 顶层项目名已改为 `character_dock_firmware`。
 - 固件入口已整理为 `main/app_main.c`。
@@ -97,13 +99,14 @@
 - 旧阻塞式、新 RMT 单轴 profile、UART/RMT 并发及 stop/restart 均已真机验证；尚未实现正式 `motion_controller`。
 - 尚未验证带负载运动、多轴运动、长期运行、homing 或 TMC UART。
 - 尚未确定传感器及 homing 方案。
-- 未修改 Electron 桌面端。
+- Electron 桌面端目前只有显示名称和开发状态的初始化页面；串口及设备功能尚未实现。
 
 ## 当前正在进行
 
 - 旧单电机 STEP/DIR bring-up 与 1/16 静音对照已按用户报告通过真机验证。
 - 单轴 RMT executor 核心真机验收已完成，包含正反运动、加减速、运动期间 UART ping/pong、stop 与干净 restart。下一阶段记录为桌面端 -> Protocol V0.1 -> ESP32 -> yaw 单轴实体电机最小端到端联调；AS5600/位置反馈不是该阶段前置条件。
-- 本轮仅同步文档；未执行 flash/monitor，也未修改固件源码。真实硬件结果来自用户报告。
+- Electron + React + TypeScript 最小窗口骨架已初始化并实机启动验证；下一步再开展桌面端与冻结协议的串口最小联调。
+- 本轮未执行 flash/monitor，也未修改固件源码。真实硬件结果来自用户报告。
 
 ## 已验证：构建与代码
 
@@ -113,6 +116,7 @@
 - `protocol` / `serial_transport` 代码结构。
 - 512 bytes JSON 正文、513 bytes C buffer、超长帧丢弃恢复等静态边界逻辑。
 - 新 RMT executor、yaw 测试程序及 stop/restart harness 已通过 `idf.py build`；构建验证与下方用户报告的真机验收分别记录。
+- 桌面端：`npm install` 成功；`npm run dev` 启动 Vite 与 Electron，Windows 窗口标题为 `Character Dock`。
 
 ## 已验证：真实硬件
 
@@ -176,7 +180,7 @@
 
 ## 下一步
 
-下一阶段：进行“桌面端 -> Protocol V0.1 -> ESP32 -> yaw 单轴实体电机”的最小端到端联调。AS5600/位置反馈不是该阶段前置条件。开始前应先明确桌面端当前状态、motion 请求到固件执行路径及该阶段安全边界；不据此宣称 pitch/roll、正式完整 motion_controller 或闭环位置反馈已完成。
+下一阶段：在最小 Electron 客户端基础上，明确桌面端串口控制路径与安全边界，再进行“桌面端 -> Protocol V0.1 -> ESP32 -> yaw 单轴实体电机”的最小端到端联调。AS5600/位置反馈不是该阶段前置条件；不据此宣称 pitch/roll、正式完整 motion_controller 或闭环位置反馈已完成。
 
 ## 当前禁止事项
 
