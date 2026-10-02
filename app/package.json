@@ -5,12 +5,14 @@
   "main": "./out/main/index.js",
   "scripts": {
     "dev": "set \"ELECTRON_RUN_AS_NODE=\" && electron-vite dev",
+    "typecheck": "tsc --noEmit",
     "build": "electron-vite build",
     "preview": "electron-vite preview"
   },
   "dependencies": {
     "react": "^19.3.0",
-    "react-dom": "^19.3.0"
+    "react-dom": "^19.3.0",
+    "serialport": "^13.0.0"
   },
   "devDependencies": {
     "@types/react": "^19.3.0",

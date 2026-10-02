@@ -11,7 +11,7 @@
 - Flash：16MB，工程配置已对齐
 - PSRAM：8MB，已由 esptool 检测到；工程当前未启用 PSRAM，这是预期状态
 - USB-UART：CH340
-- 当前真机串口：COM4
+- 历史真机串口：COM4；本次 Desktop Device Console 实际枚举与 ping/pong 日志记录端口为 COM7（不写死在客户端）
 - UART0：115200
 - 单电机 bring-up 引脚：STEP GPIO4、DIR GPIO5、EN GPIO6（EN 低有效）
 - TMC2209：standalone STEP/DIR，VM 约 24V，VIO 3.3V，与 ESP32 共地；VM/GND 附近有外部电解电容；VREF 实测 1.21V；PDN/CLK 接 GND，USART 未使用
@@ -29,9 +29,11 @@
 - 已在 `docs/DECISIONS.md` 记录 Motion Protocol V0.1 的关键决策，后续 Agent 不得随意推翻。
 - 已在 `D:\Des_Pet` 建立单仓库 monorepo Git 基线。
 - 已建立根目录 `.gitignore`，忽略 ESP-IDF build、Node 依赖、Electron/Vite 构建产物、Python 缓存、系统临时文件、IDE 临时文件和日志。
-- 已创建 `app` 和 `hardware` 目录占位，当前业务代码仍只在 `firmware` 和 `docs` 中。
+- 已建立 `app` 和 `hardware` 目录；桌面客户端代码位于 `app`。
 - 已在 `app` 初始化最小 Electron + React + TypeScript 桌面端骨架，划分 `src/main`、`src/preload`、`src/renderer`；`npm install` 和 `npm run dev` 成功，Windows 上实际启动了标题为 `Character Dock` 的 Electron 窗口。
-- Electron BrowserWindow 已启用 `contextIsolation`，并关闭 renderer 的 `nodeIntegration`；preload 暂不暴露 IPC API。
+- Electron BrowserWindow 已启用 `contextIsolation`、`sandbox`，并关闭 renderer 的 `nodeIntegration`；preload 只暴露 Device Console 的最小 IPC API。
+- Desktop Device Console V0.1 已实现枚举串口、Connect、Ping/Pong、Disconnect、状态和设备日志；main 管理 `serialport`，renderer 只调用 preload API。
+- 本次运行中的 Electron Console 日志记录 COM7 的真实 `ping seq=1 -> pong seq=1`，响应为 `device: character_dock`、`fw_version: 0.1.0`；已执行断开并确认状态恢复未连接。客户端唯一发送类型是 ping；日志也包含现有固件测试程序的 RMT 输出，不代表本次新增运动功能。
 - 已从 ESP-IDF 官方 `hello_world` 示例正规化为 Character Dock 固件工程。
 - 顶层项目名已改为 `character_dock_firmware`。
 - 固件入口已整理为 `main/app_main.c`。
@@ -99,13 +101,13 @@
 - 旧阻塞式、新 RMT 单轴 profile、UART/RMT 并发及 stop/restart 均已真机验证；尚未实现正式 `motion_controller`。
 - 尚未验证带负载运动、多轴运动、长期运行、homing 或 TMC UART。
 - 尚未确定传感器及 homing 方案。
-- Electron 桌面端目前只有显示名称和开发状态的初始化页面；串口及设备功能尚未实现。
+- Electron 桌面端仅支持开发 Console 的串口/ping；电机命令及后续产品功能尚未实现。
 
 ## 当前正在进行
 
 - 旧单电机 STEP/DIR bring-up 与 1/16 静音对照已按用户报告通过真机验证。
 - 单轴 RMT executor 核心真机验收已完成，包含正反运动、加减速、运动期间 UART ping/pong、stop 与干净 restart。下一阶段记录为桌面端 -> Protocol V0.1 -> ESP32 -> yaw 单轴实体电机最小端到端联调；AS5600/位置反馈不是该阶段前置条件。
-- Electron + React + TypeScript 最小窗口骨架已初始化并实机启动验证；下一步再开展桌面端与冻结协议的串口最小联调。
+- Desktop Device Console V0.1 已完成；本次仅覆盖端口枚举、连接、ping/pong 和断开，不进入电机联调。
 - 本轮未执行 flash/monitor，也未修改固件源码。真实硬件结果来自用户报告。
 
 ## 已验证：构建与代码
@@ -117,6 +119,7 @@
 - 512 bytes JSON 正文、513 bytes C buffer、超长帧丢弃恢复等静态边界逻辑。
 - 新 RMT executor、yaw 测试程序及 stop/restart harness 已通过 `idf.py build`；构建验证与下方用户报告的真机验收分别记录。
 - 桌面端：`npm install` 成功；`npm run dev` 启动 Vite 与 Electron，Windows 窗口标题为 `Character Dock`。
+- Device Console：`npm run typecheck`、`npm run build` 成功；Electron 实际运行验证 preload API、IPC 枚举 COM7、未连接时拒绝 Ping 和状态订阅。独立软件检查覆盖 UTF-8 分块、多行/CRLF、超长行恢复、seq/type 匹配、单个 Ping、timeout 保留连接及断开/error 清理。
 
 ## 已验证：真实硬件
 
@@ -164,11 +167,11 @@
 
 ## 最近一次 Git checkpoint
 
-- 时间：2026-09-25
+- 时间：2026-10-02
 - Git 根目录：`D:\Des_Pet`
-- 最近一次已提交 checkpoint：`912f4ca feat(firmware): verify TMC2209 single-motor bring-up`
+- 最近一次已提交 checkpoint：`96090e7 feat(app): 初始化 Electron React 桌面客户端`
 - 远程仓库：`origin` 已配置为 `https://github.com/DEER-HUA/character-dock.git`
-- 当前 `main` 跟踪 `origin/main`；本次及此前 RMT 工作区改动尚未提交
+- 当前 `main` 跟踪 `origin/main`；本次 Device Console 工作区改动尚未提交
 
 ## 已知问题
 
@@ -180,7 +183,7 @@
 
 ## 下一步
 
-下一阶段：在最小 Electron 客户端基础上，明确桌面端串口控制路径与安全边界，再进行“桌面端 -> Protocol V0.1 -> ESP32 -> yaw 单轴实体电机”的最小端到端联调。AS5600/位置反馈不是该阶段前置条件；不据此宣称 pitch/roll、正式完整 motion_controller 或闭环位置反馈已完成。
+下一步最小建议：由用户在 USB-only 条件下人工复验 Console 的多次 Ping、断开/重连和 USB 拔出。之后再单独确认“桌面端 -> Protocol V0.1 -> ESP32 -> yaw”的电机联调范围与安全边界。
 
 ## 当前禁止事项
 
@@ -191,7 +194,7 @@
 - Wi-Fi / BLE
 - OTA
 - AI
-- Electron 端代码修改
+- 未经用户确认，不扩展 Desktop Device Console V0.1 之外的 Electron 功能
 - 擅自扩展 motion 协议
 - 擅自改变既定协议字段
 - 擅自改变 ESP-IDF 版本或 target

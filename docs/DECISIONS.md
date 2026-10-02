@@ -16,8 +16,12 @@
 - 桌面端自行开发，不基于现有桌宠项目 fork。
 - 技术栈采用 Electron、React、TypeScript；React 仅运行在 renderer。
 - 使用 electron-vite 管理 main、preload、renderer 的本地开发构建，避免额外并行启动器依赖。
-- Electron main 后续负责串口和系统能力；preload 仅暴露最小安全 IPC；renderer 不直接访问串口或 Node API。
-- BrowserWindow 使用 `contextIsolation: true`、`nodeIntegration: false`。初始化阶段 preload 不暴露 API，也不实现串口或设备功能。
+- Electron main 负责串口和系统能力；preload 仅暴露最小安全 IPC；renderer 不直接访问串口或 Node API。
+- BrowserWindow 使用 `contextIsolation: true`、`nodeIntegration: false`、`sandbox: true`；IPC 校验来源窗口及主 frame，并禁止页面导航/新窗口。
+- Desktop Device Console V0.1 使用 `serialport` 13.0.0，串口仅由 main 内的 `SerialConsole` 管理，固定 115200 / 8N1 / 无流控。端口枚举后人工选择，不按 USB 信息认定设备身份。
+- preload 仅暴露端口枚举、状态快照、连接、断开、Ping、状态/日志订阅；订阅返回取消函数，不暴露 channel、ipcRenderer 或任意发送能力。
+- 此阶段串口仅发送冻结 `ping`。seq 从 1 递增，限制在 0..2147483647，仅允许一笔 Ping；按 seq + pong type + device/fw_version 校验响应。3 秒超时保留串口连接，不自动重连。
+- 接收采用 UTF-8 StringDecoder + NDJSON buffer，普通非 JSON 行作为设备日志；接收行超过 16 KiB 丢弃到下一换行，协议 pong 仍遵守 512-byte JSON 正文限制。renderer 显示最近 300 条日志。
 
 ## 仓库结构
 
@@ -25,7 +29,7 @@
 - Git 根目录：`D:\Des_Pet`
 - `app`、`firmware`、`docs`、`hardware` 都属于同一个 Character Dock 仓库。
 - 远程仓库 `origin` 已绑定到 `https://github.com/DEER-HUA/character-dock.git`。
-- 当前 `main` 跟踪 `origin/main`；最近已提交 checkpoint 为 `a1db772`。
+- 当前 `main` 跟踪 `origin/main`；最近已提交 checkpoint 为 `96090e7`（桌面客户端初始化）。
 - 不使用 force push 或重写历史。
 - ESP-IDF `sdkconfig` 保留版本管理，不加入忽略规则。
 

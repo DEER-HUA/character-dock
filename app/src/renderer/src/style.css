@@ -15,6 +15,8 @@ body {
 
 main {
   text-align: center;
+  width: min(800px, 100%);
+  padding: 24px;
 }
 
 h1 {
@@ -25,3 +27,10 @@ h1 {
 p {
   color: #687386;
 }
+
+section { text-align: left; }
+.controls { display: flex; align-items: center; gap: 8px; margin: 12px 0; }
+select { min-width: 200px; max-width: 520px; }
+button, select { padding: 6px; font: inherit; }
+pre { height: 160px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; background: white; padding: 8px; }
+[role="alert"] { color: #a82121; }

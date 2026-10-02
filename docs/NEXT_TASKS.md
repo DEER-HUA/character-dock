@@ -38,6 +38,8 @@
 | DONE | 最小单轴 stop/restart 实现与编译 | stop/ack 接线、单任务操作 RMT、STEP 显式 LOW、保持 EN、干净新事务；`idf.py build` 成功 |
 | DONE | 单轴 stop 与 clean restart 真机验收 | 运动期间 stop seq=12 收到 ack，原 800-pulse 事务提前停止，STEP LOW 且 EN 保持；静止约 5 秒后新的 80-pulse/160 pps 动作正常，无旧 transaction 重放，最终 cleanup 禁用驱动 |
 | DONE | 初始化桌面端最小 Electron + React + TypeScript 骨架 | `npm install` 与 `npm run dev` 成功，Windows Electron 窗口显示 Character Dock 和开发状态；main/preload/renderer 分层，启用 contextIsolation 且关闭 nodeIntegration |
+| DONE | Desktop Device Console V0.1 | 枚举 → Connect → Ping/Pong → Disconnect 已实现；typecheck/build 通过，Electron Console 日志记录 COM7 的真实 seq=1 ping/pong；断开后恢复未连接；客户端只发送 ping |
+| TODO | USB-only 条件下人工复验 Device Console | 多次 Ping、断开/重连、USB 拔出状态及日志；不发送电机命令、不要求 24V 电源 |
 | TODO | 桌面端 -> Protocol V0.1 -> ESP32 -> yaw 单轴实体电机最小端到端联调 | 桌面端请求经冻结协议到达 ESP32，并驱动 yaw 单轴实体电机；AS5600/位置反馈不是前置条件；开始前明确桌面端串口控制路径与安全边界 |
 
 ## 暂不开始的任务
