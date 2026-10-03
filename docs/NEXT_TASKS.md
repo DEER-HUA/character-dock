@@ -40,11 +40,17 @@
 | DONE | 初始化桌面端最小 Electron + React + TypeScript 骨架 | `npm install` 与 `npm run dev` 成功，Windows Electron 窗口显示 Character Dock 和开发状态；main/preload/renderer 分层，启用 contextIsolation 且关闭 nodeIntegration |
 | DONE | Desktop Device Console V0.1 | 枚举 → Connect → Ping/Pong → Disconnect 已实现；typecheck/build 通过，Electron Console 日志记录 COM7 的真实 seq=1 ping/pong；断开后恢复未连接；客户端只发送 ping |
 | DONE | 当前 yaw motion + B1/B2 输入校验 + 真机结果 checkpoint | yaw-only Protocol V0.1 至真实单轴电机：USB-only 安全启动、COM7 Ping/Pong、18 deg/s 下 0°→约+45°→0°、运动中 stop；15 项 host 输入校验测试和 build/size/diff-check 通过。角度为人工参考线的开环近似 |
-| TODO | 处理 stop/new-motion transaction race | 检查通知交错、完成与 stop 同时到达、worker/controller 状态同步；不改变冻结协议字段 |
+| DONE | 修复已知 stop/new-motion transaction ownership race | generation 绑定 stop 与 cleanup；29 项 host tests、build/size 通过，并完成针对性 yaw 真机 stop/busy/completion-next-generation 边界验证；不代表所有并发时序均已形式化证明 |
 | TODO | 明确拒绝状态的协议表达 | 决定 busy、position UNKNOWN、低速不可表示时如何响应；不擅自添加或借用 V0.1 error code |
 | DONE | 桌面端受限 yaw motion/stop 真机端到端验证 | COM7；Ping/Pong；18 deg/s 下客户端 Yaw +45°（seq=2）后 Yaw 0°（seq=3）实体电机平稳往返；独立重启后运动中 Stop 使实体电机提前停止，stop ack 与 position UNKNOWN UI 提示正确；open-loop 人工参考位置，不代表精确绝对角度闭环 |
 | TODO | B1/B2 实际串口帧边界复验 | 在真机 UART 上验证 raw NUL、正文 CR、CRLF 与 512-byte 边界恢复；host 测试通过不代表物理串口已验证 |
 | TODO | USB-only 条件下人工复验 Device Console | 多次 Ping、断开/重连、USB 拔出状态及日志；不发送电机命令、不要求 24V 电源，作为桌面控制前的辅助检查 |
+
+## 当前 checkpoint 待整理
+
+| 状态 | 任务 | 验收标准 |
+| --- | --- | --- |
+| DOING | 提交 yaw motion、transaction generation race 修复及真机边界结果 checkpoint | 只纳入 motion_controller race 修复、对应 host tests 与经审阅的状态文档；排除两个 `.vscode/` 目录；提交前复核完整文件清单 |
 
 ## 暂不开始的任务
 

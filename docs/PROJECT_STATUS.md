@@ -2,12 +2,25 @@
 
 更新时间：2026-10-03
 
+## Transaction generation race checkpoint（2026-10-03）
+
+- 工作区固件版本标识：`7d653ec-dirty`。测试对象为 ESP32-S3、TMC2209 和 yaw 实体步进电机，经 COM7 连接。
+- 已知 stop/next-motion transaction ownership race 已修复：stop 绑定接收时的 generation；transaction 经 `PENDING → RUNNING → CLEANUP → IDLE` 管理；worker 独占 executor，notification 只作唤醒；generation 匹配后才能执行清理和提交状态。cleanup 期间仍占用 active transaction。
+- 软件验证：29 项 host tests 全部通过；ESP-IDF v5.5.5 `idf.py build` 成功，输出 `Project build complete.`；`idf.py size` 成功，image 249,813 bytes、app partition 约 76% 空闲、DIRAM 92,323 bytes（27.01%）；`git diff --check` 通过。软件测试和编译不等同于真机竞态验证。
+- 安全启动真机复验：24V 关闭、USB 上电；ESP32-S3 正常启动、识别 Flash 16MB，版本 `7d653ec-dirty`；session temporary zero=0、EN HIGH、等待命令；serial_transport/protocol 初始化正常，无自动运动、panic、assert、watchdog 或 reboot loop。Desktop Client 经 COM7 Ping/Pong 正常。
+- 正向/回零真机复验：generation=1 执行 yaw +45° @ 18 deg/s，target=400、delta=+400、160 pps，实体电机平稳转约 +45°，正常完成后 session position=400；generation=2 请求 0°，delta=-400，实体电机返回本次人工 session zero，正常完成后 position=0。
+- Stop 真机复验：generation=3 执行 +45°期间约 1 秒后发送 Stop；收到 stop ack，日志显示 `STEP LOW`、`EN unchanged`、`position UNKNOWN`；实体电机在到达目标前提前停止，无 panic、重启或后续异常运动。
+- busy 边界真机复验：generation=3 活动期间请求 yaw 0°，请求未覆盖活动事务，按当前 V0.1 限制无响应，客户端 3 秒后 timeout；generation=3 随后正常完成并提交 400 steps。该 timeout 是缺少冻结 busy 错误响应的协议限制，不代表事务竞态修复失败。
+- busy 后恢复：generation=3 完成后，generation=4 成功建立并以 delta=-400 返回零位；再次请求 0°被识别为 already at target，没有 STEP 输出并正常 ack。
+- completion/next-generation 边界真机复验：generation=5 正常完成并提交 400 steps 后立即请求 0°；generation=6 约 0.34 秒后建立，执行 delta=-400 并正常回零。generation=6 未被 generation=5 的迟到 completion/cleanup 停止、清除、覆盖或误伤。
+- 结论限定为：已修复已知 stop/next-motion transaction ownership race，并通过 host regression tests 与针对性 yaw 边界真机验证。没有对所有并发交错作形式化证明，也不外推到未来多轴、编码器或 Action Engine 场景。位置仍是 open-loop session estimate，人工观察不是精确绝对角度测量。
+
 ## 桌面端 yaw motion/stop 端到端真机验证（2026-10-03）
 
 - Desktop UI → preload → Electron main → serialport → Protocol V0.1 → ESP32 → yaw motor 已真实端到端通过：COM7 Ping/Pong（character_dock / 0.1.0）、Yaw +45°（seq=2，desktop_yaw_45，target=45，18 deg/s，motion ack accepted）、Yaw 0°（seq=3，desktop_yaw_zero，target=0，18 deg/s，motion ack accepted），实体电机按人工参考线平稳约 +45°后反向回零附近；固件记录 target/delta 分别为 400/+400 与 0/-400，session position 回到 0。
 - 独立干净重启后，客户端启动 yaw motion 并在运动中手动 Stop；实体电机提前停止，客户端收到 stop ack 并显示“停止请求已接受”及 position UNKNOWN 提示；stop 后未继续发送 absolute motion。
 - 以上是 open-loop session position 与人工参考线观察，不是编码器反馈或精确绝对角度闭环。motion/stop ack 只表示 accepted；固件 `transaction complete` 仅作为设备日志，Protocol V0.1 没有 completion event，客户端不把它解释为完成事件。
-- 客户端 `npm run typecheck`、`npm run build` 通过；`npm run dev` 实际显示并运行新增 UI。busy 时可能无协议响应、stop/new-motion 固件竞态、position UNKNOWN 后 absolute motion 的协议表达仍未解决；pitch/roll、桌宠、语音、Action Engine 未实现。
+- 客户端 `npm run typecheck`、`npm run build` 通过；`npm run dev` 实际显示并运行新增 UI。busy 时可能无协议响应，position UNKNOWN 后 absolute motion 的协议表达仍未解决；已知 stop/new-motion ownership race 已修复并完成针对性验证；pitch/roll、桌宠、语音、Action Engine 未实现。
 
 ## 本阶段：Protocol motion → yaw（真实硬件纵向验证通过）
 
@@ -133,9 +146,9 @@
 ## 当前正在进行
 
 - 旧单电机 STEP/DIR bring-up 与 1/16 静音对照已按用户报告通过真机验证。
-- 单轴 RMT executor 与限定条件 yaw-only motion/stop 真机验收已完成，包括桌面端 +45°→0°及运动中 Stop 的端到端路径。后续仍需处理 stop/new-motion transaction race、busy/position UNKNOWN/不可表示低速的拒绝策略；AS5600/位置反馈不是已验证功能。
+- 单轴 RMT executor、限定条件 yaw-only motion/stop 和已知 stop/next-motion transaction ownership race 的针对性修复与真机边界复验已完成。仍需处理 busy/position UNKNOWN/不可表示低速的拒绝策略；AS5600/位置反馈不是已验证功能。
 - Desktop Device Console V0.1 的端口枚举、连接、ping/pong 和断开已完成；受限 yaw motion/stop 客户端及 COM7 实体 yaw 端到端验收已完成，仍属开发测试工具。
-- 当前工作区包含未提交的 protocol/motion_controller/app_main 与输入校验修改；本轮所述新 motion/yaw 路径已由用户报告完成真实 flash 与硬件测试。B1/B2 输入完整性另有 15 项 host 测试通过；不据此声称物理串口边界已单独测试。
+- 当前工作区包含未提交的 motion_controller transaction generation race 修复及 host 回归测试；本轮固件功能源码以外仅同步项目状态文档。B1/B2 输入完整性另有 15 项 host 测试通过；不据此声称物理串口边界已单独测试。
 
 ## 已验证：构建与代码
 
@@ -181,22 +194,24 @@
 
 ## 最近一次成功 build/test
 
-- 时间：2026-10-02
+- 时间：2026-10-03
 - 工程目录：`D:\Des_Pet\firmware\character-dock-firmware`
 - 最近执行：
-  - `git diff --check`
+  - 全部 29 项 `tests/host` 测试
   - `idf.py build`
-  - RMT 单轴运动、UART 并发、stop/restart 真机结果来自用户 2026-10-02 报告
+  - `idf.py size`
+  - `git diff --check`
+  - 针对性 yaw transaction 边界真机结果来自用户 2026-10-03 报告
 - 结果：
   - build 成功，构建末尾出现 `Project build complete.`；这仅代表固件编译/链接通过，不替代真机验证。
-  - ESP32-S3 启动和 `seq=1`、`seq=2` ping/pong 的真机结果来自此前独立硬件验证。
-  - 单轴 RMT 基础运动、UART 并发、stop/restart 已由用户报告真机通过；本次 checkpoint 不执行 flash 或 monitor。
+  - 当前 race 修复软件验证全部通过；image 249,813 bytes，app partition 约 76% 空闲，DIRAM 使用 92,323 bytes（27.01%）。
+  - 安全启动、ping/pong、正反向 yaw、stop、busy 拒绝后旧事务完成、完成后新 generation 建立等真机结果由用户报告；本次未执行 flash 或 monitor。
 
 ## 最近一次 Git checkpoint
 
 - 时间：2026-10-02
 - Git 根目录：`D:\Des_Pet`
-- 最近一次已提交 checkpoint：`abbc443 feat(app): 完成设备串口控制台与真实 Ping 联调`
+- 当前 HEAD：`7d653ec feat(app): 完成 yaw motion 与 stop 端到端真机联调`；本轮 transaction race 固件改动与三份状态文档尚未提交。
 - 远程仓库：`origin` 已配置为 `https://github.com/DEER-HUA/character-dock.git`
 - 当前 `main` 跟踪 `origin/main`；本次 yaw motion 固件与文档改动尚未提交
 
@@ -205,13 +220,13 @@
 - 当前固件工程中仍保留 ESP-IDF 示例遗留文件名 `pytest_hello_world.py` 和示例 README 内容，尚未整理为 Character Dock 专用说明。当前不影响构建，本次 Git 基线阶段不修改业务文件。
 - ESP-IDF 输出提示 `esp_blockdev` 目录没有 `CMakeLists.txt`，该提示来自当前 ESP-IDF 安装内容，目前不影响构建。
 - `motion_controller` 已接入 yaw-only session-zero 控制；`safety_manager` 仍为骨架。位置未知/忙碌等协议语义尚未定义，不能自动恢复绝对位置。
-- stop/new motion transaction 通知竞态、busy / position UNKNOWN / 不可表示低速缺少冻结协议错误表达、EN hold/release 产品策略未冻结、executor error cleanup 边界未定，以及 wait 缺少总动作 timeout，均为已知问题。yaw 位置仅是 session 内 open-loop estimate；stop 后 position UNKNOWN，不保证位置准确。
+- 已知 stop/next-motion transaction ownership race 已修复并经针对性验证；这不代表所有并发时序均已形式化证明。busy / position UNKNOWN / 不可表示低速仍缺冻结协议响应；EN hold/release 产品策略未冻结、executor error cleanup 边界未定，wait 缺少总动作 timeout。yaw 位置仅是 session 内 open-loop estimate；stop 后 position UNKNOWN，不保证位置准确。
 - 当前 ESP_LOG 与协议 JSON 共用 UART0 / COM4。基础 ping/pong 已验证可用；后续桌面端联调时需要注意日志和协议数据混在同一串口输出中。
 - PSRAM 8MB 已由 esptool 检测到，但工程当前未启用 PSRAM，也没有任何 PSRAM 业务逻辑。
 
 ## 下一步
 
-下一步：checkpoint 当前 yaw motion、B1/B2 输入校验及桌面端 yaw motion/stop 真机端到端结果；处理 stop/new-motion transaction race，并明确 busy、position UNKNOWN、低速不可表示时的协议响应。pitch/roll 不列为近期任务。
+下一步：整理并提交当前 yaw motion、B1/B2 输入校验、transaction generation race 修复及本轮真机边界结果 checkpoint；随后明确 busy、position UNKNOWN、低速不可表示时的协议响应。pitch/roll 不列为近期任务。
 
 ## 当前禁止事项
 

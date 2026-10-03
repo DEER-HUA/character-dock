@@ -1,0 +1,41 @@
+#pragma once
+
+#include <stdbool.h>
+#include <stdint.h>
+
+typedef enum {
+    MOTION_TRANSACTION_IDLE,
+    MOTION_TRANSACTION_PENDING,
+    MOTION_TRANSACTION_RUNNING,
+    MOTION_TRANSACTION_CLEANUP,
+} motion_transaction_phase_t;
+
+typedef enum {
+    MOTION_TRANSACTION_COMPLETE,
+    MOTION_TRANSACTION_CANCELLED,
+    MOTION_TRANSACTION_STOPPED,
+    MOTION_TRANSACTION_FAULT,
+} motion_transaction_result_t;
+
+// Pure state transitions. The controller must serialize every access with its lock.
+typedef struct {
+    uint64_t last_generation;
+    uint64_t active_generation;
+    uint64_t stop_generation;
+    motion_transaction_phase_t phase;
+    int32_t current_steps;
+    int32_t target_steps;
+    bool output_started;
+    bool position_valid;
+    bool fault;
+} motion_transaction_state_t;
+
+void motion_transaction_init(motion_transaction_state_t *state);
+uint64_t motion_transaction_begin(motion_transaction_state_t *state, int32_t target_steps);
+bool motion_transaction_matches(const motion_transaction_state_t *state, uint64_t generation);
+bool motion_transaction_request_stop(motion_transaction_state_t *state, uint64_t generation);
+bool motion_transaction_stop_requested(const motion_transaction_state_t *state, uint64_t generation);
+bool motion_transaction_mark_running(motion_transaction_state_t *state, uint64_t generation);
+bool motion_transaction_claim_cleanup(motion_transaction_state_t *state, uint64_t generation);
+bool motion_transaction_finish(motion_transaction_state_t *state, uint64_t generation,
+                               motion_transaction_result_t result);

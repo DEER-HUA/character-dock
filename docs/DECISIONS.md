@@ -30,7 +30,7 @@
 - Git 根目录：`D:\Des_Pet`
 - `app`、`firmware`、`docs`、`hardware` 都属于同一个 Character Dock 仓库。
 - 远程仓库 `origin` 已绑定到 `https://github.com/DEER-HUA/character-dock.git`。
-- 当前 `main` 跟踪 `origin/main`；最近已提交 checkpoint 为 `abbc443`（Device Console 与真实 Ping）。
+- 当前 `main` 跟踪 `origin/main`；本轮记录时 HEAD 为 `7d653ec`（yaw motion 与 stop 桌面端真机联调），transaction race 修复和状态文档仍在工作区，尚未提交。
 - 不使用 force push 或重写历史。
 - ESP-IDF `sdkconfig` 保留版本管理，不加入忽略规则。
 
@@ -107,7 +107,7 @@
 - 协议 stop 与 disable driver 分开：成功 stop 只停止 STEP，运动时 EN 仍为 LOW 保持励磁；测试 cleanup 可 EN HIGH，底层故障保留断励磁的安全路径。没有编码器，不承诺实际位置反馈或失步检测。
 - 当前 stop 测试中，电机任务在 RMT 中断分配的 CPU 核上独占 executor；protocol 经注册的接受回调通知该任务，ack 只表示已接受。用户报告的真机日志：10809 ms motion active，11099 ms stop received/accepted，11109 ms stopped（STEP LOW、driver enable unchanged）并 armed restart；16119 ms 开始新的同方向 80 pulses/160 pps，16639 ms 完成，17639 ms cleanup 后 driver disabled。实物观察为原 800-pulse 动作提前停止、静止约 5 秒、EN 保持励磁，之后只有新约 9°动作；没有旧 transaction 恢复或重放。该自动 restart 仅为本轮 harness 验收步骤，不是协议 stop 的自动恢复语义。
 - RMT 运动期间 UART/Protocol 并发已真机通过：5 对正反动作期间发送 ping seq=1/2/3，均在相应 motion complete 前返回 pong；电机运行无明显噪声，未观察到卡顿或异常声音。
-- 单轴 RMT executor 与 yaw-only motion/stop 已按限定条件真机验证，桌面端受限 yaw motion/stop 的 COM7 实体电机端到端路径也已通过。后续仍需处理 stop/new-motion transaction race 和 busy/position UNKNOWN/不可表示低速的拒绝策略；AS5600/位置反馈不是前置条件。带负载、多轴、长期运行、RMT sync manager、DMA、pitch/roll、homing 与 TMC UART 仍未验证。桌宠、语音与 Action Engine 未实现。
+- 单轴 RMT executor 与 yaw-only motion/stop 已按限定条件真机验证，桌面端受限 yaw motion/stop 的 COM7 实体电机端到端路径也已通过。已知 stop/new-motion transaction ownership race 已修复，并经 host regression 与针对性 yaw 真机边界验证；busy/position UNKNOWN/不可表示低速的拒绝策略仍待决定。AS5600/位置反馈不是前置条件。带负载、多轴、长期运行、RMT sync manager、DMA、pitch/roll、homing 与 TMC UART 仍未验证。桌宠、语音与 Action Engine 未实现。
 - 正式 STEP 执行层先采用 ESP-IDF 5.5.5 的非 DMA RMT TX，每轴一个 channel、48 symbols；本轮只实例化 yaw。ESP32-S3 有 4 个 TX 候选通道，第四个暂预留；这不冻结另外两轴的 GPIO 或电机。
 
 ## yaw session-zero 接入决定（2026-10-02）
@@ -134,9 +134,20 @@
 - 保留现有 cJSON 作为结构解析/DOM，在其前增加独立严格 JSON token 词法校验，不修改 ESP-IDF 自带 cJSON、不增加 JSON 库或协议错误码。
 - 主机软件测试使用真实 transport/protocol/validator、安装中的 cJSON、内存 UART shim 和接受回调计数；临时 TinyCC 仅为测试工具，不是固件依赖。15 项测试及 build/size 通过；物理串口下的 raw NUL/CR/长度边界仍需独立复验。
 
+## Transaction generation race 修复与真机边界验证（2026-10-03）
+
+- 已知 race 根因是 STOP notification 不带 transaction identity、旧 completion/cancel 曾无条件清 active，以及 executor cleanup 与 active 状态释放次序可能交错。修复使用单调递增且不复用的内部 generation、`PENDING → RUNNING → CLEANUP → IDLE` 生命周期和短临界区；worker 独占 executor，notification 只作唤醒，stop 绑定接收时的 generation，cleanup 需匹配身份且完成前保持 busy。
+- 该修复通过 29 项 host tests（包含 transaction state 和实际 yaw worker 的确定性交错测试）、ESP-IDF v5.5.5 `idf.py build`、`idf.py size` 和 `git diff --check`。image 249,813 bytes，app partition 约 76% 空闲，DIRAM 92,323 bytes（27.01%）。软件验证不替代真机测试。
+- 用户报告的真机固件标识为 `7d653ec-dirty`，硬件为 ESP32-S3 + TMC2209 + yaw 实体步进电机，串口 COM7。USB-only 安全启动、16MB Flash 识别、EN HIGH、等待命令、无自动运动或启动异常，以及 Desktop Client Ping/Pong 均通过。
+- 真机正向和回零复验：generation=1，+45° @ 18 deg/s，target/delta=400/+400，正常完成后 session position=400；generation=2，0°，delta=-400，正常返回人工 session zero，完成后 position=0。此位置仍是 open-loop session estimate，非编码器或精确绝对角度测量。
+- 真机 stop：generation=3 的 +45°运动约 1 秒后接收 Stop，stop ack 正常，实体电机在到达目标前提前停止；日志确认 STEP LOW、EN unchanged、position UNKNOWN，无后续异常运动。
+- 真机 busy 边界：generation=3 活动时请求 0°未覆盖或破坏当前 transaction；由于 V0.1 没有 busy 错误响应，客户端 3 秒后 timeout；旧 generation=3 随后仍正常完成并提交 400 steps。此 timeout 是协议限制，不表示 race 修复失败。
+- 真机恢复及完成边界：generation=3 完成后 generation=4 正常反向回零；已在零位再次请求时无 STEP 输出并正常 ack。另一次 generation=5 正常完成后立即请求反向 motion，generation=6 建立并正常回零；未观察到旧 completion/cleanup 停止、清除、覆盖或误伤 generation=6。
+- 结论限于已知 stop/next-motion transaction ownership race，已通过 host regression tests 与针对性 yaw 边界真机验证；不声称对所有可能并发时序作形式化证明，也不外推到未来多轴、编码器或 Action Engine 场景。
+
 ## 仍待处理的控制边界
 
-- stop/new-motion transaction race 尚未解决。
+- 已知 stop/next-motion transaction ownership race 已修复，并经上述软件测试与针对性真机边界验证；其他未覆盖的并发时序不视为形式化证明。
 - busy、position UNKNOWN、低速不可表示等请求拒绝没有冻结协议错误表达；不得新增或借用错误码。
 - EN hold/release 产品策略尚未冻结；executor error cleanup 边界仍待处理。
 - wait 没有总动作 timeout。
