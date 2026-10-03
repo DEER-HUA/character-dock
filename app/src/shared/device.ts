@@ -1,3 +1,5 @@
+import type { CharacterAction } from './actions'
+
 export interface SerialPortInfo {
   path: string
   manufacturer?: string
@@ -49,8 +51,7 @@ export interface DeviceConsoleAPI {
   connect(path: string): Promise<void>
   disconnect(): Promise<void>
   ping(): Promise<PingResult>
-  sendMotion(targetDeg: 0 | 45): Promise<ActionAck>
-  sendStop(): Promise<ActionAck>
+  performAction(action: CharacterAction): Promise<ActionAck>
   subscribeDeviceState(listener: (state: DeviceState) => void): () => void
   subscribeDeviceLog(listener: (log: DeviceLog) => void): () => void
 }

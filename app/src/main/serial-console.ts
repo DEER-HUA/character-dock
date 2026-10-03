@@ -131,12 +131,14 @@ export class SerialConsole {
     })
   }
 
-  sendMotion(targetDeg: 0 | 45): Promise<ActionAck> {
-    if (targetDeg !== 0 && targetDeg !== 45) return Promise.reject(new Error('仅允许 yaw 0° 或 +45° 测试'))
+  sendMotion(targetDeg: 0 | 45, speedDps: 18): Promise<ActionAck> {
+    if ((targetDeg !== 0 && targetDeg !== 45) || speedDps !== 18) {
+      return Promise.reject(new Error('仅允许 yaw 0° 或 +45°、18 deg/s 测试'))
+    }
     return this.sendRequest({
       type: 'motion',
       motion_id: targetDeg === 45 ? 'desktop_yaw_45' : 'desktop_yaw_zero',
-      axes: { yaw: { target_deg: targetDeg, speed_dps: 18 } },
+      axes: { yaw: { target_deg: targetDeg, speed_dps: speedDps } },
     }).then((result) => {
       if (result.type !== 'ack') throw new Error('非预期 motion 响应')
       return result

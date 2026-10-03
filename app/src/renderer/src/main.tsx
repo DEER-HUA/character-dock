@@ -106,24 +106,24 @@ function App(): React.JSX.Element {
           <p>固件：{state.pong?.fw_version ?? '—'}</p>
           {state.pong && <p>Pong seq：{state.pong.seq}</p>}
         </div>
-        <h3>Yaw 真机测试（18 deg/s）</h3>
-        <p>先人工建立 session zero，再手动测试绝对目标角度。下一条运动请由人工观察后决定。</p>
+        <h3>动作测试</h3>
+        <p>Look Left：yaw +45°；Look Center：yaw 0°。速度均为 18 deg/s，角度基于人工 session zero。</p>
         <div className="controls">
+          <button disabled={busy || state.connection !== 'connected' || state.positionUncertain}
+            onClick={() => void perform('look_left', () => window.deviceConsole.performAction({ type: 'look_left' }))}>Look Left</button>
+          <button disabled={busy || state.connection !== 'connected' || state.positionUncertain}
+            onClick={() => void perform('look_center', () => window.deviceConsole.performAction({ type: 'look_center' }))}>Look Center</button>
           <button disabled={busy || state.connection !== 'connected'}
-            onClick={() => void perform('yaw45', () => window.deviceConsole.sendMotion(45))}>Yaw +45°</button>
-          <button disabled={busy || state.connection !== 'connected'}
-            onClick={() => void perform('yawZero', () => window.deviceConsole.sendMotion(0))}>Yaw 0°</button>
-          <button disabled={busy || state.connection !== 'connected'}
-            onClick={() => void perform('stop', () => window.deviceConsole.sendStop())}>Stop</button>
+            onClick={() => void perform('stop', () => window.deviceConsole.performAction({ type: 'stop' }))}>Stop</button>
         </div>
-        <p>ack 仅表示请求已接受；当前协议没有运动完成通知。Stop 在其他请求等待响应期间不可发送。</p>
+        <p>ack 仅表示请求已接受；当前协议没有运动完成通知。下一次动作需人工确认电机已停稳。Stop 在其他请求等待响应期间不可发送。</p>
         {state.lastAction && <div role="status">
           <p>动作：{state.lastAction.label}</p>
           <p>状态：{actionStatus}</p>
           <p>seq：{state.lastAction.seq}</p>
         </div>}
         {state.positionUncertain && <p role="alert">
-          设备位置已不可确认；重新建立 session zero 后再测试绝对 yaw。断开重连或 Ping 不会建立 session zero。
+          设备位置已不可确认；重新建立 session zero 并重启客户端后再测试绝对 yaw。断开重连或 Ping 不会建立 session zero。
         </p>}
         {(error || state.error) && <p role="alert">{error || state.error}</p>}
         <h3>设备日志（最近 300 条）</h3>

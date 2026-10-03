@@ -43,14 +43,22 @@
 | DONE | 修复已知 stop/new-motion transaction ownership race | generation 绑定 stop 与 cleanup；29 项 host tests、build/size 通过，并完成针对性 yaw 真机 stop/busy/completion-next-generation 边界验证；不代表所有并发时序均已形式化证明 |
 | TODO | 明确拒绝状态的协议表达 | 决定 busy、position UNKNOWN、低速不可表示时如何响应；不擅自添加或借用 V0.1 error code |
 | DONE | 桌面端受限 yaw motion/stop 真机端到端验证 | COM7；Ping/Pong；18 deg/s 下客户端 Yaw +45°（seq=2）后 Yaw 0°（seq=3）实体电机平稳往返；独立重启后运动中 Stop 使实体电机提前停止，stop ack 与 position UNKNOWN UI 提示正确；open-loop 人工参考位置，不代表精确绝对角度闭环 |
+| DONE | Action Engine Phase 1 软件实现与验证 | `look_left`→yaw +45°/18 deg/s、`look_center`→yaw 0°/18 deg/s、`stop`→现有 stop；6 项 Node 测试、typecheck、build 通过；ACK 仅 accepted，无完成事件、队列或自动动作 |
+| DONE | Action Engine Phase 1 针对性单轴 yaw 真机验收 | COM7；Look Left generation=9 转约 +45°，Look Center generation=10 返回 session zero；generation=11 运动中 Stop 提前停止，ACK 正常，STEP LOW、EN unchanged、position UNKNOWN；UI 禁用绝对动作。open-loop 人工 session zero，不是编码器闭环或精确角度验证 |
 | TODO | B1/B2 实际串口帧边界复验 | 在真机 UART 上验证 raw NUL、正文 CR、CRLF 与 512-byte 边界恢复；host 测试通过不代表物理串口已验证 |
 | TODO | USB-only 条件下人工复验 Device Console | 多次 Ping、断开/重连、USB 拔出状态及日志；不发送电机命令、不要求 24V 电源，作为桌面控制前的辅助检查 |
+
+## 最近 checkpoint
+
+| 状态 | 任务 | 验收标准 |
+| --- | --- | --- |
+| DONE | 提交 yaw motion、transaction generation race 修复及真机边界结果 checkpoint | 当前稳定 HEAD `f4c49ea` 已包含已知竞态修复；本轮 Action Engine 改动仍未提交 |
 
 ## 当前 checkpoint 待整理
 
 | 状态 | 任务 | 验收标准 |
 | --- | --- | --- |
-| DOING | 提交 yaw motion、transaction generation race 修复及真机边界结果 checkpoint | 只纳入 motion_controller race 修复、对应 host tests 与经审阅的状态文档；排除两个 `.vscode/` 目录；提交前复核完整文件清单 |
+| DOING | Action Engine Phase 1 checkpoint 前最终检查 | 收录本阶段 app 源码、Node 测试和三份状态文档；排除两个 `.vscode/` 配置；不提交协议或固件改动 |
 
 ## 暂不开始的任务
 

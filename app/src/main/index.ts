@@ -1,7 +1,9 @@
 import { join } from 'node:path'
 import { app, BrowserWindow, ipcMain } from 'electron'
 import type { IpcMainInvokeEvent } from 'electron'
+import { isCharacterAction } from '../shared/actions'
 import { deviceIPC } from '../shared/device-ipc'
+import { ActionEngine } from './action-engine'
 import { SerialConsole } from './serial-console'
 
 let mainWindow: BrowserWindow | null = null
@@ -14,6 +16,7 @@ const consoleDevice = new SerialConsole(
     if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send(deviceIPC.log, log)
   },
 )
+const actionEngine = new ActionEngine(consoleDevice)
 
 function assertConsoleSender(event: IpcMainInvokeEvent): void {
   if (!mainWindow || event.sender !== mainWindow.webContents ||
@@ -44,14 +47,10 @@ function registerDeviceIPC(): void {
     assertConsoleSender(event)
     return consoleDevice.ping()
   })
-  ipcMain.handle(deviceIPC.sendMotion, (event, targetDeg: unknown) => {
+  ipcMain.handle(deviceIPC.performAction, (event, action: unknown) => {
     assertConsoleSender(event)
-    if (targetDeg !== 0 && targetDeg !== 45) throw new Error('仅允许 yaw 0° 或 +45° 测试')
-    return consoleDevice.sendMotion(targetDeg)
-  })
-  ipcMain.handle(deviceIPC.sendStop, (event) => {
-    assertConsoleSender(event)
-    return consoleDevice.sendStop()
+    if (!isCharacterAction(action)) throw new Error('不支持的动作')
+    return actionEngine.perform(action)
   })
 }
 

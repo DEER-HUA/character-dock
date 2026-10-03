@@ -2,6 +2,16 @@
 
 更新时间：2026-10-03
 
+## Action Engine Phase 1（针对性 yaw 真机端到端验证通过）
+
+- Action Engine Phase 1 的 `look_left`、`look_center`、`stop` 已通过针对性单轴 yaw 真机端到端验证。真实链路为 Renderer → preload → Electron main → Action Engine → SerialConsole → Protocol V0.1 → ESP32-S3 → motion_controller → TMC2209 → yaw 电机，串口 COM7，设备 `character_dock`，固件版本 `0.1.0`。
+- Look Left 真机结果：下发 `motion_id=desktop_yaw_45`、`target_deg=45`、`speed_dps=18`；固件 generation=9，target/delta=400/+400，requested=160 pps，实体电机平稳转动约 +45°，正常完成后日志 session position=400 steps。该日志没有被客户端解释为正式 completion event。
+- Look Center 真机结果：下发 `motion_id=desktop_yaw_zero`、`target_deg=0`、`speed_dps=18`；固件 generation=10，target/delta=0/-400，requested=160 pps，实体电机平稳返回本次人工 session zero，正常完成后日志 session position=0 steps。
+- Stop 与 UNKNOWN guard 真机结果：从 session zero 执行 Look Left，generation=11；运动中点击 Stop 后收到 stop ACK，电机在到达目标前提前停止。固件日志确认 STEP LOW、EN unchanged、position UNKNOWN。客户端提示位置不可确认，并禁用 Look Left / Look Center；Stop 后没有继续发送 absolute yaw。
+- Action Engine 读取 `SerialConsole.positionUncertain` 作为唯一位置可信状态；main 侧再次拒绝 UNKNOWN 时的绝对 yaw，UI 同步禁用。断开重连或 Ping 不会清除该状态，也不会重建 session zero。
+- motion/stop ACK 只表示 accepted；当前没有 completion event，也没有 action completion API；设备 `transaction complete` 仍是普通日志。沿用单 pending request 和 3 秒超时，没有 queue 或自动动作；位置仍是 yaw 的 open-loop session estimate，以人工 session zero 为参考，不是编码器闭环或精确绝对角度。
+- 软件验证：6 项 Node 内建测试、`npm run typecheck`、`npm run build` 均通过；未增加依赖。上述真机结论仅限当前单轴 yaw open-loop 测试，不外推到三轴或其他动作。
+
 ## Transaction generation race checkpoint（2026-10-03）
 
 - 工作区固件版本标识：`7d653ec-dirty`。测试对象为 ESP32-S3、TMC2209 和 yaw 实体步进电机，经 COM7 连接。
@@ -20,7 +30,7 @@
 - Desktop UI → preload → Electron main → serialport → Protocol V0.1 → ESP32 → yaw motor 已真实端到端通过：COM7 Ping/Pong（character_dock / 0.1.0）、Yaw +45°（seq=2，desktop_yaw_45，target=45，18 deg/s，motion ack accepted）、Yaw 0°（seq=3，desktop_yaw_zero，target=0，18 deg/s，motion ack accepted），实体电机按人工参考线平稳约 +45°后反向回零附近；固件记录 target/delta 分别为 400/+400 与 0/-400，session position 回到 0。
 - 独立干净重启后，客户端启动 yaw motion 并在运动中手动 Stop；实体电机提前停止，客户端收到 stop ack 并显示“停止请求已接受”及 position UNKNOWN 提示；stop 后未继续发送 absolute motion。
 - 以上是 open-loop session position 与人工参考线观察，不是编码器反馈或精确绝对角度闭环。motion/stop ack 只表示 accepted；固件 `transaction complete` 仅作为设备日志，Protocol V0.1 没有 completion event，客户端不把它解释为完成事件。
-- 客户端 `npm run typecheck`、`npm run build` 通过；`npm run dev` 实际显示并运行新增 UI。busy 时可能无协议响应，position UNKNOWN 后 absolute motion 的协议表达仍未解决；已知 stop/new-motion ownership race 已修复并完成针对性验证；pitch/roll、桌宠、语音、Action Engine 未实现。
+- 客户端 `npm run typecheck`、`npm run build` 通过；Action Engine Phase 1 的 Look Left / Look Center / Stop 与 UNKNOWN guard 已完成限定范围真机验收。busy 时可能无协议响应，position UNKNOWN 后 absolute motion 的协议表达仍未解决；已知 stop/new-motion ownership race 已修复并完成针对性验证；pitch/roll、桌宠、语音未实现。
 
 ## 本阶段：Protocol motion → yaw（真实硬件纵向验证通过）
 
@@ -141,14 +151,14 @@
 - 新 motion_controller 的真实验证仅覆盖单轴 yaw、18 deg/s、人工 session zero、约 0°↔45°开环往返和运动中 stop；其他速度、负载、多轴和长期运行未验证。
 - 尚未验证带负载运动、多轴运动、长期运行、homing 或 TMC UART。
 - 尚未确定传感器及 homing 方案。
-- Electron 桌面端支持开发 Console 串口/Ping 和受限 yaw +45°/0°/Stop 测试；桌宠、语音、Action Engine 等产品功能尚未实现。
+- Electron 桌面端支持开发 Console 串口/Ping、受限 yaw +45°/0°/Stop，以及 Action Engine Phase 1 的 Look Left/Look Center/Stop；该动作路径已通过当前单轴 yaw 真机验证。桌宠、语音和后续动作系统尚未实现。
 
 ## 当前正在进行
 
 - 旧单电机 STEP/DIR bring-up 与 1/16 静音对照已按用户报告通过真机验证。
 - 单轴 RMT executor、限定条件 yaw-only motion/stop 和已知 stop/next-motion transaction ownership race 的针对性修复与真机边界复验已完成。仍需处理 busy/position UNKNOWN/不可表示低速的拒绝策略；AS5600/位置反馈不是已验证功能。
 - Desktop Device Console V0.1 的端口枚举、连接、ping/pong 和断开已完成；受限 yaw motion/stop 客户端及 COM7 实体 yaw 端到端验收已完成，仍属开发测试工具。
-- 当前工作区包含未提交的 motion_controller transaction generation race 修复及 host 回归测试；本轮固件功能源码以外仅同步项目状态文档。B1/B2 输入完整性另有 15 项 host 测试通过；不据此声称物理串口边界已单独测试。
+- 当前 HEAD `f4c49ea` 已包含 transaction generation race 修复；工作区本轮仅有未提交的桌面 Action Engine Phase 1 与三份状态文档。B1/B2 输入完整性另有 15 项 host 测试通过；不据此声称物理串口边界已单独测试。
 
 ## 已验证：构建与代码
 
@@ -209,11 +219,11 @@
 
 ## 最近一次 Git checkpoint
 
-- 时间：2026-10-02
+- 时间：2026-10-03
 - Git 根目录：`D:\Des_Pet`
-- 当前 HEAD：`7d653ec feat(app): 完成 yaw motion 与 stop 端到端真机联调`；本轮 transaction race 固件改动与三份状态文档尚未提交。
+- 当前稳定 HEAD：`f4c49ea fix(firmware): 修复 yaw stop 与下一事务并发竞态`；Action Engine Phase 1 与三份状态文档尚未提交。
 - 远程仓库：`origin` 已配置为 `https://github.com/DEER-HUA/character-dock.git`
-- 当前 `main` 跟踪 `origin/main`；本次 yaw motion 固件与文档改动尚未提交
+- 当前 `main` 跟踪 `origin/main`；本轮 app 与状态文档改动尚未提交。
 
 ## 已知问题
 
@@ -226,7 +236,7 @@
 
 ## 下一步
 
-下一步：整理并提交当前 yaw motion、B1/B2 输入校验、transaction generation race 修复及本轮真机边界结果 checkpoint；随后明确 busy、position UNKNOWN、低速不可表示时的协议响应。pitch/roll 不列为近期任务。
+下一步：review 并整理 Action Engine Phase 1 软件与真机验收 checkpoint；busy、position UNKNOWN、低速不可表示时的协议响应仍待决定。pitch/roll 不列为近期任务。
 
 ## 当前禁止事项
 

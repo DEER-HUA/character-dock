@@ -19,10 +19,20 @@
 - Electron main 负责串口和系统能力；preload 仅暴露最小安全 IPC；renderer 不直接访问串口或 Node API。
 - BrowserWindow 使用 `contextIsolation: true`、`nodeIntegration: false`、`sandbox: true`；IPC 校验来源窗口及主 frame，并禁止页面导航/新窗口。
 - Desktop Device Console V0.1 使用 `serialport` 13.0.0，串口仅由 main 内的 `SerialConsole` 管理，固定 115200 / 8N1 / 无流控。端口枚举后人工选择，不按 USB 信息认定设备身份。
-- preload 仅暴露端口枚举、状态快照、连接、断开、Ping、受限 `sendMotion(0 | 45)`、`sendStop()` 和状态/日志订阅；订阅返回取消函数，不暴露 channel、ipcRenderer 或任意发送能力。
+- preload 仅暴露端口枚举、状态快照、连接、断开、Ping、受限 typed `performAction()` 和状态/日志订阅；订阅返回取消函数，不暴露 channel、ipcRenderer、原始 motion 目标或任意发送能力。
 - 2026-10-03 桌面端 yaw motion/stop 已由用户报告通过真实端到端验证：COM7 Ping/Pong 后，seq=2 `desktop_yaw_45`（45°，18 deg/s）及 seq=3 `desktop_yaw_zero`（0°，18 deg/s）均收到对应 motion ack，实体电机约 +45°后反向回到人工参考零位附近；独立干净重启后运动中 Stop 使实体电机提前停止并收到 stop ack，客户端显示 position UNKNOWN 提示，之后未继续测试 absolute motion。该结果是 open-loop session position，不是精确绝对角度闭环。
-- 客户端仅允许手动 yaw 0°/+45°、固定 18 deg/s，motion_id 为 desktop_yaw_zero/desktop_yaw_45。Ping/motion/stop 共用从 1 递增的 seq（不超过 2147483647）及单个待响应槽；motion ack 匹配 seq/type/request_type/motion_id，stop ack 匹配 seq/type/request_type。ack 只表示接受，设备日志（包括 transaction complete）不作为完成事件；V0.1 没有 completion event。3 秒超时保留连接；Stop 后位置不可确认提示跨 Ping/重连保留，客户端不能确认 session zero。不自动发送、不排队、不自动重连。
+- 客户端当前只允许手动 Look Left/Look Center（分别映射 yaw +45°/0°，固定 18 deg/s），motion_id 为 desktop_yaw_45/desktop_yaw_zero。Ping/motion/stop 共用从 1 递增的 seq（不超过 2147483647）及单个待响应槽；motion ack 匹配 seq/type/request_type/motion_id，stop ack 匹配 seq/type/request_type。ack 只表示接受，设备日志（包括 transaction complete）不作为完成事件；V0.1 没有 completion event。3 秒超时保留连接；Stop 后位置不可确认提示跨 Ping/重连保留，客户端不能确认 session zero。不自动发送、不排队、不自动重连。
 - 接收采用 UTF-8 StringDecoder + NDJSON buffer，普通非 JSON 行作为设备日志；接收行超过 16 KiB 丢弃到下一换行，协议 pong 仍遵守 512-byte JSON 正文限制。renderer 显示最近 300 条日志。
+
+## Action Engine Phase 1（2026-10-03）
+
+- 产品语义层位于桌面 app main；renderer 经 typed preload API 只提交 `look_left`、`look_center`、`stop`，IPC main 校验三种无附加字段的动作。Action Engine 调用现有 SerialConsole 请求 API，不直接控制串口或生成 Protocol JSON。
+- `look_left` 固定映射 yaw target_deg=45、speed_dps=18；`look_center` 固定映射 target_deg=0、speed_dps=18；`stop` 复用既有 stop 路径。SerialConsole 继续负责受限 motion_id、seq、NDJSON、ACK 匹配与 timeout。
+- Action Engine 从 SerialConsole 读取 `positionUncertain`，Stop 后拒绝继续发绝对 yaw，UI 同步禁用；不维护另一份位置状态。stop ACK 只表示接受，不代表已经停止；motion ACK 也不代表完成。设备日志不是 completion event。
+- 保持单 pending request、无 queue、无自动动作。当前 yaw 仍是开环 session 位置。6 项 Node 内建测试及桌面端 typecheck/build 通过。
+- 用户报告 Action Engine Phase 1 针对性真机验收通过：COM7、`character_dock`、fw_version `0.1.0`。Look Left 下发 `desktop_yaw_45`、45°、18 deg/s，generation=9、delta=+400，实体电机约 +45°；Look Center 下发 `desktop_yaw_zero`、0°、18 deg/s，generation=10、delta=-400，返回本次人工 session zero。两次正常完成日志中的 open-loop steps 未被客户端当作 completion event。
+- 真机 Stop/UNKNOWN guard：generation=11 的 Look Left 运动中点击 Stop，stop ACK 正常，实体电机提前停止；固件日志为 STEP LOW、EN unchanged、position UNKNOWN。UI 提示位置未知并禁用 Look Left / Look Center，Stop 后未再发送 absolute yaw。
+- 以上仅验证当前单轴 yaw open-loop 路径和所列动作，不代表编码器闭环、精确绝对角度、三轴或所有 Action Engine 行为通过真机验证。
 
 ## 仓库结构
 
@@ -30,7 +40,7 @@
 - Git 根目录：`D:\Des_Pet`
 - `app`、`firmware`、`docs`、`hardware` 都属于同一个 Character Dock 仓库。
 - 远程仓库 `origin` 已绑定到 `https://github.com/DEER-HUA/character-dock.git`。
-- 当前 `main` 跟踪 `origin/main`；本轮记录时 HEAD 为 `7d653ec`（yaw motion 与 stop 桌面端真机联调），transaction race 修复和状态文档仍在工作区，尚未提交。
+- 当前 `main` 跟踪 `origin/main`；本轮记录时稳定 HEAD 为 `f4c49ea`（yaw stop 与下一事务竞态修复）。Action Engine Phase 1 与三份状态文档仍在工作区，尚未提交。
 - 不使用 force push 或重写历史。
 - ESP-IDF `sdkconfig` 保留版本管理，不加入忽略规则。
 
@@ -107,7 +117,7 @@
 - 协议 stop 与 disable driver 分开：成功 stop 只停止 STEP，运动时 EN 仍为 LOW 保持励磁；测试 cleanup 可 EN HIGH，底层故障保留断励磁的安全路径。没有编码器，不承诺实际位置反馈或失步检测。
 - 当前 stop 测试中，电机任务在 RMT 中断分配的 CPU 核上独占 executor；protocol 经注册的接受回调通知该任务，ack 只表示已接受。用户报告的真机日志：10809 ms motion active，11099 ms stop received/accepted，11109 ms stopped（STEP LOW、driver enable unchanged）并 armed restart；16119 ms 开始新的同方向 80 pulses/160 pps，16639 ms 完成，17639 ms cleanup 后 driver disabled。实物观察为原 800-pulse 动作提前停止、静止约 5 秒、EN 保持励磁，之后只有新约 9°动作；没有旧 transaction 恢复或重放。该自动 restart 仅为本轮 harness 验收步骤，不是协议 stop 的自动恢复语义。
 - RMT 运动期间 UART/Protocol 并发已真机通过：5 对正反动作期间发送 ping seq=1/2/3，均在相应 motion complete 前返回 pong；电机运行无明显噪声，未观察到卡顿或异常声音。
-- 单轴 RMT executor 与 yaw-only motion/stop 已按限定条件真机验证，桌面端受限 yaw motion/stop 的 COM7 实体电机端到端路径也已通过。已知 stop/new-motion transaction ownership race 已修复，并经 host regression 与针对性 yaw 真机边界验证；busy/position UNKNOWN/不可表示低速的拒绝策略仍待决定。AS5600/位置反馈不是前置条件。带负载、多轴、长期运行、RMT sync manager、DMA、pitch/roll、homing 与 TMC UART 仍未验证。桌宠、语音与 Action Engine 未实现。
+- 单轴 RMT executor、yaw-only motion/stop、已知 transaction ownership race 边界，以及 Action Engine Phase 1 的 Look Left/Look Center/Stop/UNKNOWN guard 均已按各自限定范围通过真机验证；yaw 位置仍为 open-loop session estimate。busy/position UNKNOWN/不可表示低速的拒绝策略仍待决定。AS5600/位置反馈不是前置条件。带负载、多轴、长期运行、RMT sync manager、DMA、pitch/roll、homing 与 TMC UART 仍未验证。桌宠与语音未实现。
 - 正式 STEP 执行层先采用 ESP-IDF 5.5.5 的非 DMA RMT TX，每轴一个 channel、48 symbols；本轮只实例化 yaw。ESP32-S3 有 4 个 TX 候选通道，第四个暂预留；这不冻结另外两轴的 GPIO 或电机。
 
 ## yaw session-zero 接入决定（2026-10-02）
