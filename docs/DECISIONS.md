@@ -52,6 +52,8 @@
 
 ## 通信协议
 
+- `docs/PROTOCOL_V0.2.md` 的 wire specification 状态为 **FROZEN**。V0.2 保留 V0.1 请求形状及 accepted-only ACK；用原 motion 的 `seq` + `motion_id` 关联专用 `motion_result`，保留 `position_valid`；新增 `busy`、`position_unknown`、`unrepresentable_motion`、`device_fault` 请求拒绝；V0.2 pong 增加 `protocol_version:"0.2"`，无需复杂协商；内部 generation 不上 wire。终态须晚于 executor 终止、位置提交、cleanup 及旧事务释放；持续可用的 transport/session 内每个 accepted motion 恰好一个终态，整体执行 watchdog 是实现要求。`failed` 必带 `failure_code`：`execution_timeout` 或 `device_fault`。**固件实现 NOT IMPLEMENTED；桌面端实现 NOT IMPLEMENTED；V0.2 真机验证 NOT PERFORMED。**`docs/PROTOCOL_V0.1.md` 及其 wire semantics 仍保持冻结不变。
+
 - 对外字段统一使用 `snake_case`。
 - 保留字段：
   - `type`

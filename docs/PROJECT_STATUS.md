@@ -2,6 +2,12 @@
 
 更新时间：2026-10-03
 
+## Protocol V0.2（规范 FROZEN；固件/桌面端未实现）
+
+- `docs/PROTOCOL_V0.2.md` 已冻结为正式 wire contract；`docs/PROTOCOL_V0.2_DRAFT.md` 已移除。`docs/PROTOCOL_V0.1.md` 完全未修改，仍保持冻结。
+- 冻结内容包括 accepted-only ACK、带原 motion `seq` / `motion_id` 的唯一 `motion_result`、终态发送须晚于位置提交和 cleanup、Stop/complete 唯一终态规则、idle stop no-op、`position_valid`、四种请求拒绝码、两种 `failure_code`、整体执行 watchdog 要求及断线后的 outcome/position UNKNOWN 规则。
+- **Firmware V0.2 implementation: NOT IMPLEMENTED。Desktop V0.2 implementation: NOT IMPLEMENTED。V0.2 hardware validation: NOT PERFORMED。** 当前设备和桌面端仍使用 V0.1；Action Engine 尚不能依赖 V0.2 终态自动串行动作。
+
 ## Action Engine Phase 1（针对性 yaw 真机端到端验证通过）
 
 - Action Engine Phase 1 的 `look_left`、`look_center`、`stop` 已通过针对性单轴 yaw 真机端到端验证。真实链路为 Renderer → preload → Electron main → Action Engine → SerialConsole → Protocol V0.1 → ESP32-S3 → motion_controller → TMC2209 → yaw 电机，串口 COM7，设备 `character_dock`，固件版本 `0.1.0`。
