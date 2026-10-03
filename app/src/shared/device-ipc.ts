@@ -5,6 +5,8 @@ export const deviceIPC = {
   connect: 'device:connect',
   disconnect: 'device:disconnect',
   ping: 'device:ping',
+  sendMotion: 'device:send-motion',
+  sendStop: 'device:send-stop',
   state: 'device:state',
   log: 'device:log',
 } as const

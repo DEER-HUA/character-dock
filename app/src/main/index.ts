@@ -44,6 +44,15 @@ function registerDeviceIPC(): void {
     assertConsoleSender(event)
     return consoleDevice.ping()
   })
+  ipcMain.handle(deviceIPC.sendMotion, (event, targetDeg: unknown) => {
+    assertConsoleSender(event)
+    if (targetDeg !== 0 && targetDeg !== 45) throw new Error('仅允许 yaw 0° 或 +45° 测试')
+    return consoleDevice.sendMotion(targetDeg)
+  })
+  ipcMain.handle(deviceIPC.sendStop, (event) => {
+    assertConsoleSender(event)
+    return consoleDevice.sendStop()
+  })
 }
 
 function createWindow(): void {

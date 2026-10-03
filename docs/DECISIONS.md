@@ -1,6 +1,6 @@
 # Character Dock 已定决策
 
-更新时间：2026-10-02
+更新时间：2026-10-03
 
 本文档记录已经定死的重要决定。后续 Agent 不要随意推翻；如确实需要改变，必须先向用户说明影响并获得明确确认。
 
@@ -19,8 +19,9 @@
 - Electron main 负责串口和系统能力；preload 仅暴露最小安全 IPC；renderer 不直接访问串口或 Node API。
 - BrowserWindow 使用 `contextIsolation: true`、`nodeIntegration: false`、`sandbox: true`；IPC 校验来源窗口及主 frame，并禁止页面导航/新窗口。
 - Desktop Device Console V0.1 使用 `serialport` 13.0.0，串口仅由 main 内的 `SerialConsole` 管理，固定 115200 / 8N1 / 无流控。端口枚举后人工选择，不按 USB 信息认定设备身份。
-- preload 仅暴露端口枚举、状态快照、连接、断开、Ping、状态/日志订阅；订阅返回取消函数，不暴露 channel、ipcRenderer 或任意发送能力。
-- 此阶段串口仅发送冻结 `ping`。seq 从 1 递增，限制在 0..2147483647，仅允许一笔 Ping；按 seq + pong type + device/fw_version 校验响应。3 秒超时保留串口连接，不自动重连。
+- preload 仅暴露端口枚举、状态快照、连接、断开、Ping、受限 `sendMotion(0 | 45)`、`sendStop()` 和状态/日志订阅；订阅返回取消函数，不暴露 channel、ipcRenderer 或任意发送能力。
+- 2026-10-03 桌面端 yaw motion/stop 已由用户报告通过真实端到端验证：COM7 Ping/Pong 后，seq=2 `desktop_yaw_45`（45°，18 deg/s）及 seq=3 `desktop_yaw_zero`（0°，18 deg/s）均收到对应 motion ack，实体电机约 +45°后反向回到人工参考零位附近；独立干净重启后运动中 Stop 使实体电机提前停止并收到 stop ack，客户端显示 position UNKNOWN 提示，之后未继续测试 absolute motion。该结果是 open-loop session position，不是精确绝对角度闭环。
+- 客户端仅允许手动 yaw 0°/+45°、固定 18 deg/s，motion_id 为 desktop_yaw_zero/desktop_yaw_45。Ping/motion/stop 共用从 1 递增的 seq（不超过 2147483647）及单个待响应槽；motion ack 匹配 seq/type/request_type/motion_id，stop ack 匹配 seq/type/request_type。ack 只表示接受，设备日志（包括 transaction complete）不作为完成事件；V0.1 没有 completion event。3 秒超时保留连接；Stop 后位置不可确认提示跨 Ping/重连保留，客户端不能确认 session zero。不自动发送、不排队、不自动重连。
 - 接收采用 UTF-8 StringDecoder + NDJSON buffer，普通非 JSON 行作为设备日志；接收行超过 16 KiB 丢弃到下一换行，协议 pong 仍遵守 512-byte JSON 正文限制。renderer 显示最近 300 条日志。
 
 ## 仓库结构
@@ -106,7 +107,7 @@
 - 协议 stop 与 disable driver 分开：成功 stop 只停止 STEP，运动时 EN 仍为 LOW 保持励磁；测试 cleanup 可 EN HIGH，底层故障保留断励磁的安全路径。没有编码器，不承诺实际位置反馈或失步检测。
 - 当前 stop 测试中，电机任务在 RMT 中断分配的 CPU 核上独占 executor；protocol 经注册的接受回调通知该任务，ack 只表示已接受。用户报告的真机日志：10809 ms motion active，11099 ms stop received/accepted，11109 ms stopped（STEP LOW、driver enable unchanged）并 armed restart；16119 ms 开始新的同方向 80 pulses/160 pps，16639 ms 完成，17639 ms cleanup 后 driver disabled。实物观察为原 800-pulse 动作提前停止、静止约 5 秒、EN 保持励磁，之后只有新约 9°动作；没有旧 transaction 恢复或重放。该自动 restart 仅为本轮 harness 验收步骤，不是协议 stop 的自动恢复语义。
 - RMT 运动期间 UART/Protocol 并发已真机通过：5 对正反动作期间发送 ping seq=1/2/3，均在相应 motion complete 前返回 pong；电机运行无明显噪声，未观察到卡顿或异常声音。
-- 单轴 RMT executor 核心验收已完成，且 yaw-only motion/stop 已按限定条件真机验证。下一步先处理 stop/new-motion transaction race 和 busy/position UNKNOWN/不可表示低速的拒绝策略，再做桌面端 motion/stop 最小端到端控制；AS5600/位置反馈不是前置条件。带负载、多轴、长期运行、RMT sync manager、DMA、pitch/roll、homing 与 TMC UART 仍未验证。
+- 单轴 RMT executor 与 yaw-only motion/stop 已按限定条件真机验证，桌面端受限 yaw motion/stop 的 COM7 实体电机端到端路径也已通过。后续仍需处理 stop/new-motion transaction race 和 busy/position UNKNOWN/不可表示低速的拒绝策略；AS5600/位置反馈不是前置条件。带负载、多轴、长期运行、RMT sync manager、DMA、pitch/roll、homing 与 TMC UART 仍未验证。桌宠、语音与 Action Engine 未实现。
 - 正式 STEP 执行层先采用 ESP-IDF 5.5.5 的非 DMA RMT TX，每轴一个 channel、48 symbols；本轮只实例化 yaw。ESP32-S3 有 4 个 TX 候选通道，第四个暂预留；这不冻结另外两轴的 GPIO 或电机。
 
 ## yaw session-zero 接入决定（2026-10-02）

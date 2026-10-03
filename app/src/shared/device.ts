@@ -14,11 +14,25 @@ export interface PingResult {
   fw_version: string
 }
 
+export type ActionAck =
+  | { type: 'ack'; seq: number; request_type: 'motion'; motion_id: string }
+  | { type: 'ack'; seq: number; request_type: 'stop' }
+
+export interface ActionRequestState {
+  label: 'Yaw +45°' | 'Yaw 0°' | 'Stop'
+  seq: number
+  status: 'pending' | 'accepted' | 'timeout' | 'error'
+  error: string | null
+}
+
 export interface DeviceState {
   revision: number
   connection: DeviceConnectionState
   portPath: string | null
   pingPending: boolean
+  requestPending: boolean
+  lastAction: ActionRequestState | null
+  positionUncertain: boolean
   pong: PingResult | null
   error: string | null
 }
@@ -35,6 +49,8 @@ export interface DeviceConsoleAPI {
   connect(path: string): Promise<void>
   disconnect(): Promise<void>
   ping(): Promise<PingResult>
+  sendMotion(targetDeg: 0 | 45): Promise<ActionAck>
+  sendStop(): Promise<ActionAck>
   subscribeDeviceState(listener: (state: DeviceState) => void): () => void
   subscribeDeviceLog(listener: (log: DeviceLog) => void): () => void
 }

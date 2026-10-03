@@ -1,6 +1,13 @@
 # Character Dock 项目状态
 
-更新时间：2026-10-02
+更新时间：2026-10-03
+
+## 桌面端 yaw motion/stop 端到端真机验证（2026-10-03）
+
+- Desktop UI → preload → Electron main → serialport → Protocol V0.1 → ESP32 → yaw motor 已真实端到端通过：COM7 Ping/Pong（character_dock / 0.1.0）、Yaw +45°（seq=2，desktop_yaw_45，target=45，18 deg/s，motion ack accepted）、Yaw 0°（seq=3，desktop_yaw_zero，target=0，18 deg/s，motion ack accepted），实体电机按人工参考线平稳约 +45°后反向回零附近；固件记录 target/delta 分别为 400/+400 与 0/-400，session position 回到 0。
+- 独立干净重启后，客户端启动 yaw motion 并在运动中手动 Stop；实体电机提前停止，客户端收到 stop ack 并显示“停止请求已接受”及 position UNKNOWN 提示；stop 后未继续发送 absolute motion。
+- 以上是 open-loop session position 与人工参考线观察，不是编码器反馈或精确绝对角度闭环。motion/stop ack 只表示 accepted；固件 `transaction complete` 仅作为设备日志，Protocol V0.1 没有 completion event，客户端不把它解释为完成事件。
+- 客户端 `npm run typecheck`、`npm run build` 通过；`npm run dev` 实际显示并运行新增 UI。busy 时可能无协议响应、stop/new-motion 固件竞态、position UNKNOWN 后 absolute motion 的协议表达仍未解决；pitch/roll、桌宠、语音、Action Engine 未实现。
 
 ## 本阶段：Protocol motion → yaw（真实硬件纵向验证通过）
 
@@ -96,7 +103,7 @@
 - `ping/pong` 已从“编译验证”升级为“真机验证通过”。
 - 当前 ESP_LOG 与协议 JSON 共用 UART0 / CH340 / COM4。
 - 当前未提交固件已通过真机 USB-only 启动：无 panic/watchdog、无自动运行旧 motor harness；session temporary zero=0 steps、EN HIGH，等待协议命令。
-- Windows Character Dock 客户端通过 COM7 与当前新固件完成真实 Ping/Pong。桌面端目前仍只发送 ping，没有 motion/stop 控件。
+- Windows Character Dock 客户端通过 COM7 与当前新固件完成真实 Ping/Pong；本次又通过受限 yaw +45°、yaw 0°往返和运动中 Stop 的桌面端到实体电机端到端验证，详见本页顶部记录。
 - Protocol V0.1 yaw motion 与 RMT executor/TMC2209/42BYGH34-401A 的真实单轴纵向验证通过：18 deg/s 下 0°->约 +45°->0°，分别是 +400 与 -400 pulses；按人工参考线观察，属于 open-loop 近似角度。
 - 新控制路径的 stop 真机通过：yaw +90° @ 18 deg/s 约 1.5 秒时 stop，收到 ack，STEP LOW，EN unchanged，位置标记 UNKNOWN；停止后没有继续发送 motion。
 - 历史临时单电机 TMC2209 STEP/DIR bring-up 已完成真机验证；本阶段正常启动路径已移除自动测试流程，改为等待串口 motion/stop。
@@ -116,18 +123,18 @@
 - home ack 未实现。
 - 未实现 `status` 响应。
 - 已实现 yaw motion 输入校验；忙碌/位置未知/执行故障的协议拒绝表达仍待决。
-- 桌面端 `motion` 控制及桌面端到实体 yaw 的端到端联调尚未完成。
+- 桌面端手动 yaw +45°/0°与 Stop 已在限定条件下完成实体 yaw 端到端联调；产品级运动控制、其他速度和更多动作仍未验证或实现。
 - 未实现 `home` 请求处理。
 - 新 motion_controller 的真实验证仅覆盖单轴 yaw、18 deg/s、人工 session zero、约 0°↔45°开环往返和运动中 stop；其他速度、负载、多轴和长期运行未验证。
 - 尚未验证带负载运动、多轴运动、长期运行、homing 或 TMC UART。
 - 尚未确定传感器及 homing 方案。
-- Electron 桌面端仅支持开发 Console 的串口/ping；电机命令及后续产品功能尚未实现。
+- Electron 桌面端支持开发 Console 串口/Ping 和受限 yaw +45°/0°/Stop 测试；桌宠、语音、Action Engine 等产品功能尚未实现。
 
 ## 当前正在进行
 
 - 旧单电机 STEP/DIR bring-up 与 1/16 静音对照已按用户报告通过真机验证。
-- 单轴 RMT executor 核心真机验收已完成，包含正反运动、加减速、运动期间 UART ping/pong、stop 与干净 restart；当前 yaw-only motion/stop 也已限定条件真机验证。下一步先处理 stop/new-motion transaction race 和 busy/position UNKNOWN/不可表示低速的拒绝策略，再做桌面端 motion/stop 最小端到端控制；AS5600/位置反馈不是前置条件。
-- Desktop Device Console V0.1 已完成，仅覆盖端口枚举、连接、ping/pong 和断开；本轮不修改客户端。
+- 单轴 RMT executor 与限定条件 yaw-only motion/stop 真机验收已完成，包括桌面端 +45°→0°及运动中 Stop 的端到端路径。后续仍需处理 stop/new-motion transaction race、busy/position UNKNOWN/不可表示低速的拒绝策略；AS5600/位置反馈不是已验证功能。
+- Desktop Device Console V0.1 的端口枚举、连接、ping/pong 和断开已完成；受限 yaw motion/stop 客户端及 COM7 实体 yaw 端到端验收已完成，仍属开发测试工具。
 - 当前工作区包含未提交的 protocol/motion_controller/app_main 与输入校验修改；本轮所述新 motion/yaw 路径已由用户报告完成真实 flash 与硬件测试。B1/B2 输入完整性另有 15 项 host 测试通过；不据此声称物理串口边界已单独测试。
 
 ## 已验证：构建与代码
@@ -204,7 +211,7 @@
 
 ## 下一步
 
-下一步：checkpoint 当前 yaw motion、B1/B2 输入校验与真机结果；先处理 stop/new-motion transaction race，再明确 busy、position UNKNOWN、低速不可表示时的协议响应；随后进行桌面端 motion/stop 最小端到端控制。pitch/roll 不列为近期任务。
+下一步：checkpoint 当前 yaw motion、B1/B2 输入校验及桌面端 yaw motion/stop 真机端到端结果；处理 stop/new-motion transaction race，并明确 busy、position UNKNOWN、低速不可表示时的协议响应。pitch/roll 不列为近期任务。
 
 ## 当前禁止事项
 

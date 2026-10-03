@@ -9,6 +9,8 @@ const api: DeviceConsoleAPI = {
   connect: (path) => ipcRenderer.invoke(deviceIPC.connect, path),
   disconnect: () => ipcRenderer.invoke(deviceIPC.disconnect),
   ping: () => ipcRenderer.invoke(deviceIPC.ping),
+  sendMotion: (targetDeg) => ipcRenderer.invoke(deviceIPC.sendMotion, targetDeg),
+  sendStop: () => ipcRenderer.invoke(deviceIPC.sendStop),
   subscribeDeviceState: (listener) => {
     const handler = (_event: IpcRendererEvent, state: DeviceState): void => listener(state)
     ipcRenderer.on(deviceIPC.state, handler)

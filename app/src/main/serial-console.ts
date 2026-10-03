@@ -1,14 +1,20 @@
 import { SerialPort } from 'serialport'
-import type { DeviceLog, DeviceState, PingResult, SerialPortInfo } from '../shared/device'
+import type { ActionAck, ActionRequestState, DeviceLog, DeviceState, PingResult, SerialPortInfo } from '../shared/device'
 import { NdjsonReceiver } from './ndjson-receiver'
 
-const PING_TIMEOUT_MS = 3000
+const REQUEST_TIMEOUT_MS = 3000
 const MAX_SEQ = 2147483647
 
-interface PendingPing {
+type ConsoleRequest =
+  | { type: 'ping' }
+  | { type: 'motion'; motion_id: string; axes: { yaw: { target_deg: 0 | 45; speed_dps: 18 } } }
+  | { type: 'stop' }
+
+interface PendingRequest {
   seq: number
+  request: ConsoleRequest
   timer: ReturnType<typeof setTimeout>
-  resolve: (result: PingResult) => void
+  resolve: (result: PingResult | ActionAck) => void
   reject: (error: Error) => void
 }
 
@@ -16,10 +22,11 @@ export class SerialConsole {
   private port: SerialPort | null = null
   private receiver = new NdjsonReceiver()
   private nextSeq = 1
-  private pending: PendingPing | null = null
+  private pending: PendingRequest | null = null
   private state: DeviceState = {
     revision: 0, connection: 'disconnected', portPath: null,
-    pingPending: false, pong: null, error: null,
+    pingPending: false, requestPending: false, lastAction: null, positionUncertain: false,
+    pong: null, error: null,
   }
   private readonly onState: (state: DeviceState) => void
   private readonly onLog: (log: DeviceLog) => void
@@ -30,7 +37,8 @@ export class SerialConsole {
   }
 
   getState(): DeviceState {
-    return { ...this.state, pong: this.state.pong ? { ...this.state.pong } : null }
+    return { ...this.state, pong: this.state.pong ? { ...this.state.pong } : null,
+      lastAction: this.state.lastAction ? { ...this.state.lastAction } : null }
   }
 
   async listPorts(): Promise<SerialPortInfo[]> {
@@ -67,7 +75,7 @@ export class SerialConsole {
       const error = this.state.connection === 'disconnected' ? this.state.error :
         '串口已关闭或设备已移除'
       this.port = null
-      this.finishPing(new Error(error ?? '串口已断开'))
+      this.finishRequest(new Error(error ?? '串口已断开'))
       this.receiver.reset()
       this.update({ connection: 'disconnected', portPath: null, pong: null, error })
       this.log('console', error ?? `已断开 ${port.path}`)
@@ -93,7 +101,7 @@ export class SerialConsole {
 
   async disconnect(): Promise<void> {
     const port = this.port
-    this.finishPing(new Error('串口已断开'))
+    this.finishRequest(new Error('串口已断开'))
     this.receiver.reset()
     this.update({ connection: 'disconnected', portPath: port?.path ?? null, pong: null, error: null })
     if (!port) return
@@ -117,24 +125,67 @@ export class SerialConsole {
   }
 
   ping(): Promise<PingResult> {
+    return this.sendRequest({ type: 'ping' }).then((result) => {
+      if (result.type !== 'pong') throw new Error('非预期 Ping 响应')
+      return result
+    })
+  }
+
+  sendMotion(targetDeg: 0 | 45): Promise<ActionAck> {
+    if (targetDeg !== 0 && targetDeg !== 45) return Promise.reject(new Error('仅允许 yaw 0° 或 +45° 测试'))
+    return this.sendRequest({
+      type: 'motion',
+      motion_id: targetDeg === 45 ? 'desktop_yaw_45' : 'desktop_yaw_zero',
+      axes: { yaw: { target_deg: targetDeg, speed_dps: 18 } },
+    }).then((result) => {
+      if (result.type !== 'ack') throw new Error('非预期 motion 响应')
+      return result
+    })
+  }
+
+  sendStop(): Promise<ActionAck> {
+    return this.sendRequest({ type: 'stop' }).then((result) => {
+      if (result.type !== 'ack') throw new Error('非预期 stop 响应')
+      return result
+    })
+  }
+
+  // Only these three Console requests share one pending response slot. No queue.
+  private sendRequest(request: ConsoleRequest): Promise<PingResult | ActionAck> {
     const port = this.port
     if (!port?.isOpen || this.state.connection !== 'connected') {
       return Promise.reject(new Error('请先连接串口'))
     }
-    if (this.pending) return Promise.reject(new Error('已有 Ping 正在等待响应'))
+    if (this.pending) return Promise.reject(new Error('已有请求正在等待响应'))
     if (this.nextSeq > MAX_SEQ) return Promise.reject(new Error('seq 已用尽，请重启客户端'))
     const seq = this.nextSeq++
-    return new Promise<PingResult>((resolve, reject) => {
+    return new Promise<PingResult | ActionAck>((resolve, reject) => {
       const timer = setTimeout(() => {
-        if (this.pending?.seq === seq) this.finishPing(new Error(`ping timeout（seq=${seq}，3 秒）`))
-      }, PING_TIMEOUT_MS)
-      this.pending = { seq, timer, resolve, reject }
-      this.update({ pingPending: true, pong: null, error: null })
-      const message = JSON.stringify({ type: 'ping', seq })
+        if (this.pending?.seq === seq) {
+          this.finishRequest(new Error(`${request.type} timeout（seq=${seq}，3 秒；接受情况无法确认）`), 'timeout')
+        }
+      }, REQUEST_TIMEOUT_MS)
+      this.pending = { seq, request, timer, resolve, reject }
+      const changes: Partial<DeviceState> = {
+        pingPending: request.type === 'ping', requestPending: true, error: null,
+      }
+      if (request.type === 'ping') changes.pong = null
+      else {
+        changes.lastAction = {
+          label: request.type === 'stop' ? 'Stop' : request.axes.yaw.target_deg === 45 ? 'Yaw +45°' : 'Yaw 0°',
+          seq, status: 'pending', error: null,
+        }
+        // A sent stop may interrupt motion even if its ack is lost. Reconnect
+        // and Ping do not establish a new firmware session zero.
+        if (request.type === 'stop') changes.positionUncertain = true
+      }
+      this.update(changes)
+      const message = request.type === 'motion' ? JSON.stringify({
+        type: 'motion', seq, motion_id: request.motion_id, axes: request.axes,
+      }) : JSON.stringify({ type: request.type, seq })
       this.log('protocol', `TX ${message}`)
-      // This is the only serial write in V0.1. No arbitrary command API exists.
       port.write(`${message}\n`, (error) => {
-        if (error && this.pending?.seq === seq) this.finishPing(error)
+        if (error && this.pending?.seq === seq) this.finishRequest(error)
       })
     })
   }
@@ -153,40 +204,57 @@ export class SerialConsole {
     const response = message as Record<string, unknown>
     if (!this.pending || response.seq !== this.pending.seq) return
     if (response.type === 'error' && typeof response.code === 'string') {
-      this.finishPing(new Error(`设备协议错误：${response.code}`))
+      this.finishRequest(new Error(`设备协议错误：${response.code}`))
       return
-    }
-    if (response.type !== 'pong') return
-    if (Buffer.byteLength(line, 'utf8') > 512 ||
-        response.device !== 'character_dock' ||
-        typeof response.fw_version !== 'string' || !response.fw_version.trim()) {
-      this.finishPing(new Error('pong 字段或长度不符合冻结协议'))
-      return
-    }
-    const result: PingResult = {
-      type: 'pong', seq: this.pending.seq,
-      device: response.device, fw_version: response.fw_version,
     }
     const pending = this.pending
+    let result: PingResult | ActionAck
+    if (pending.request.type === 'ping') {
+      if (response.type !== 'pong') return
+      if (Buffer.byteLength(line, 'utf8') > 512 || response.device !== 'character_dock' ||
+          typeof response.fw_version !== 'string' || !response.fw_version.trim()) {
+        this.finishRequest(new Error('pong 字段或长度不符合冻结协议'))
+        return
+      }
+      result = { type: 'pong', seq: pending.seq, device: response.device, fw_version: response.fw_version }
+    } else {
+      if (response.type !== 'ack' || response.request_type !== pending.request.type) return
+      if (pending.request.type === 'motion' && response.motion_id !== pending.request.motion_id) return
+      if (Buffer.byteLength(line, 'utf8') > 512) {
+        this.finishRequest(new Error('ack 长度不符合冻结协议'))
+        return
+      }
+      result = pending.request.type === 'motion'
+        ? { type: 'ack', seq: pending.seq, request_type: 'motion', motion_id: pending.request.motion_id }
+        : { type: 'ack', seq: pending.seq, request_type: 'stop' }
+    }
     clearTimeout(pending.timer)
     this.pending = null
-    this.update({ pingPending: false, pong: result, error: null })
+    this.update({ pingPending: false, requestPending: false, error: null,
+      ...(result.type === 'pong' ? { pong: result } : {
+        lastAction: this.state.lastAction ? { ...this.state.lastAction, status: 'accepted', error: null } : null,
+      }),
+    })
     pending.resolve(result)
   }
 
-  private finishPing(error: Error): void {
+  private finishRequest(error: Error, status: ActionRequestState['status'] = 'error'): void {
     if (!this.pending) return
     const pending = this.pending
     clearTimeout(pending.timer)
     this.pending = null
-    this.update({ pingPending: false, pong: null, error: error.message })
+    this.update({ pingPending: false, requestPending: false, error: error.message,
+      ...(pending.request.type === 'ping' ? { pong: null } : {
+        lastAction: this.state.lastAction ? { ...this.state.lastAction, status, error: error.message } : null,
+      }),
+    })
     this.log('console', error.message)
     pending.reject(error)
   }
 
   private portFailed(port: SerialPort, reason: string): void {
     if (this.port !== port) return
-    this.finishPing(new Error(reason))
+    this.finishRequest(new Error(reason))
     this.receiver.reset()
     this.update({ connection: 'disconnected', portPath: port.isOpen ? port.path : null,
       pong: null, error: reason })
