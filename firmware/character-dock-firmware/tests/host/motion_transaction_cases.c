@@ -8,6 +8,8 @@ static uint64_t begin(motion_transaction_state_t *state, int32_t target)
 {
     const uint64_t generation = motion_transaction_begin(state, target);
     assert(generation != 0);
+    assert(!motion_transaction_mark_running(state, generation));
+    assert(motion_transaction_acknowledge(state, generation));
     return generation;
 }
 
@@ -25,6 +27,8 @@ static void stop_active(void)
     const uint64_t a = begin(&state, 400);
     assert(motion_transaction_mark_running(&state, a));
     assert(motion_transaction_request_stop(&state, a));
+    assert(!motion_transaction_claim_cleanup(&state, a));
+    assert(motion_transaction_stop_replied(&state, a));
     assert(motion_transaction_stop_requested(&state, a));
     assert(motion_transaction_claim_cleanup(&state, a));
     assert(state.active_generation == a);
@@ -41,6 +45,7 @@ static void late_stop_cleanup(void)
     motion_transaction_init(&state);
     const uint64_t a = begin(&state, 400);
     assert(motion_transaction_request_stop(&state, a));
+    assert(motion_transaction_stop_replied(&state, a));
     assert(motion_transaction_claim_cleanup(&state, a));
     // New work cannot own the executor while A still owns hardware cleanup.
     assert(motion_transaction_begin(&state, -400) == 0);
@@ -103,6 +108,7 @@ static void stop_before_start(void)
     motion_transaction_init(&state);
     const uint64_t a = begin(&state, 400);
     assert(motion_transaction_request_stop(&state, a));
+    assert(motion_transaction_stop_replied(&state, a));
     assert(!motion_transaction_mark_running(&state, a));
     assert(motion_transaction_claim_cleanup(&state, a));
     assert(motion_transaction_finish(&state, a, MOTION_TRANSACTION_CANCELLED));
@@ -117,13 +123,13 @@ static void completion_with_stop(void)
     const uint64_t a = begin(&state, 400);
     assert(motion_transaction_mark_running(&state, a));
     assert(motion_transaction_request_stop(&state, a));
+    assert(motion_transaction_stop_replied(&state, a));
     assert(motion_transaction_claim_cleanup(&state, a));
-    // Only an executor-confirmed normal completion may commit the whole target.
-    assert(motion_transaction_finish(&state, a, MOTION_TRANSACTION_COMPLETE));
-    assert(state.position_valid && state.current_steps == 400);
-    const uint64_t b = begin(&state, 0);
+    // Once Stop binds, even a subsequently observed completion cannot win.
+    assert(!motion_transaction_finish(&state, a, MOTION_TRANSACTION_COMPLETE));
+    assert(motion_transaction_finish(&state, a, MOTION_TRANSACTION_STOPPED));
+    assert(!state.position_valid && state.current_steps == 0);
     assert(!motion_transaction_request_stop(&state, a));
-    assert(motion_transaction_mark_running(&state, b));
 }
 
 static void cleanup_and_fault(void)
@@ -153,6 +159,61 @@ static void generation_exhaustion(void)
     assert(state.phase == MOTION_TRANSACTION_IDLE && state.current_steps == 400);
 }
 
+static void stop_wins_timeout(void)
+{
+    motion_transaction_state_t state;
+    motion_transaction_init(&state);
+    const uint64_t a = begin(&state, 400);
+    assert(motion_transaction_mark_running(&state, a));
+    assert(motion_transaction_request_stop(&state, a));
+    assert(motion_transaction_claim_timeout(&state, a) == MOTION_TRANSACTION_TIMEOUT_STOP_WON);
+    assert(state.phase == MOTION_TRANSACTION_RUNNING && !state.timeout_committed);
+    assert(motion_transaction_stop_replied(&state, a));
+    assert(motion_transaction_claim_timeout(&state, a) == MOTION_TRANSACTION_TIMEOUT_STOP_WON);
+    assert(!state.fault && state.position_valid && state.active_generation == a);
+    assert(motion_transaction_claim_cleanup(&state, a));
+    assert(motion_transaction_finish(&state, a, MOTION_TRANSACTION_STOPPED));
+    assert(!state.fault && !state.position_valid);
+    assert(motion_transaction_claim_timeout(&state, a) == MOTION_TRANSACTION_TIMEOUT_UNAVAILABLE);
+}
+
+static void timeout_wins_stop(void)
+{
+    motion_transaction_state_t state;
+    motion_transaction_init(&state);
+    const uint64_t a = begin(&state, 400);
+    assert(motion_transaction_mark_running(&state, a));
+    assert(motion_transaction_claim_timeout(&state, a) == MOTION_TRANSACTION_TIMEOUT_CLAIMED);
+    assert(state.phase == MOTION_TRANSACTION_CLEANUP && state.timeout_committed);
+    assert(!motion_transaction_request_stop(&state, a));
+    assert(!motion_transaction_claim_completion(&state, a));
+    assert(!motion_transaction_finish(&state, a, MOTION_TRANSACTION_STOPPED));
+    assert(!motion_transaction_finish(&state, a, MOTION_TRANSACTION_COMPLETE));
+    assert(motion_transaction_claim_timeout(&state, a) == MOTION_TRANSACTION_TIMEOUT_UNAVAILABLE);
+    assert(motion_transaction_finish(&state, a, MOTION_TRANSACTION_FAULT));
+    assert(state.fault && !state.position_valid && !state.timeout_committed);
+    assert(!motion_transaction_finish(&state, a, MOTION_TRANSACTION_FAULT));
+}
+
+static void timeout_guards(void)
+{
+    motion_transaction_state_t state;
+    motion_transaction_init(&state);
+    assert(motion_transaction_claim_timeout(&state, 0) == MOTION_TRANSACTION_TIMEOUT_UNAVAILABLE);
+    const uint64_t a = motion_transaction_begin(&state, 400);
+    assert(motion_transaction_claim_timeout(&state, a) == MOTION_TRANSACTION_TIMEOUT_UNAVAILABLE);
+    assert(state.phase == MOTION_TRANSACTION_PENDING && !state.timeout_committed);
+    assert(motion_transaction_acknowledge(&state, a));
+    assert(motion_transaction_claim_timeout(&state, a + 1) == MOTION_TRANSACTION_TIMEOUT_UNAVAILABLE);
+    complete(&state, a);
+    const uint64_t b = begin(&state, 0);
+    assert(motion_transaction_claim_timeout(&state, a) == MOTION_TRANSACTION_TIMEOUT_UNAVAILABLE);
+    assert(state.active_generation == b && !state.timeout_committed && state.current_steps == 400);
+    assert(motion_transaction_claim_cleanup(&state, b));
+    assert(motion_transaction_claim_timeout(&state, b) == MOTION_TRANSACTION_TIMEOUT_UNAVAILABLE);
+    assert(!state.timeout_committed);
+}
+
 int main(int argc, char **argv)
 {
     assert(argc == 2);
@@ -165,6 +226,9 @@ int main(int argc, char **argv)
     else if (strcmp(argv[1], "completion_with_stop") == 0) completion_with_stop();
     else if (strcmp(argv[1], "cleanup_and_fault") == 0) cleanup_and_fault();
     else if (strcmp(argv[1], "generation_exhaustion") == 0) generation_exhaustion();
+    else if (strcmp(argv[1], "stop_wins_timeout") == 0) stop_wins_timeout();
+    else if (strcmp(argv[1], "timeout_wins_stop") == 0) timeout_wins_stop();
+    else if (strcmp(argv[1], "timeout_guards") == 0) timeout_guards();
     else return 2;
     puts("OK");
     return 0;

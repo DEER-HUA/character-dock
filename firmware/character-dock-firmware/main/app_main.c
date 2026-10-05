@@ -15,6 +15,12 @@
 
 static const char *TAG = "character_dock";
 
+static bool protocol_write_line(const char *line, void *context)
+{
+    (void)context;
+    return serial_transport_write_line(line);
+}
+
 void app_main(void)
 {
     const stepper_executor_config_t yaw_config = {
@@ -32,39 +38,26 @@ void app_main(void)
 
     serial_transport_init();
     protocol_init(FIRMWARE_VERSION);
+    protocol_set_output_handler(protocol_write_line, NULL);
     status_reporter_init();
     if (motor_err == ESP_OK) {
-        protocol_set_motion_handler(motion_controller_request_yaw, NULL);
-        protocol_set_stop_handler(motion_controller_request_stop, NULL);
+        protocol_set_motion_handler(motion_controller_request_yaw, motion_controller_motion_replied, NULL);
+        protocol_set_stop_handler(motion_controller_request_stop, motion_controller_stop_replied, NULL);
     } else {
         ESP_LOGE(TAG, "yaw controller unavailable: %s; no motion acceptance", esp_err_to_name(motor_err));
     }
 
     while (true) {
         char line[SERIAL_TRANSPORT_LINE_BUFFER_SIZE];
-        char response[PROTOCOL_BUFFER_SIZE];
         const serial_transport_read_result_t read_result =
             serial_transport_read_line(line, sizeof(line), pdMS_TO_TICKS(100));
 
         if (read_result == SERIAL_TRANSPORT_READ_LINE) {
-            if (protocol_build_response(line, response, sizeof(response))) {
-                serial_transport_write_line(response);
-            }
+            protocol_handle_line(line);
         } else if (read_result == SERIAL_TRANSPORT_READ_LINE_TOO_LARGE) {
-            if (protocol_build_error_response(false,
-                                              0,
-                                              "message_too_large",
-                                              "json message exceeds 512 bytes",
-                                              response,
-                                              sizeof(response))) {
-                serial_transport_write_line(response);
-            }
+            protocol_send_error(false, 0, "message_too_large", "json message exceeds 512 bytes");
         } else if (read_result == SERIAL_TRANSPORT_READ_INVALID_FRAME) {
-            if (protocol_build_error_response(false, 0, "invalid_json",
-                                              "frame contains a raw NUL byte",
-                                              response, sizeof(response))) {
-                serial_transport_write_line(response);
-            }
+            protocol_send_error(false, 0, "invalid_json", "frame contains a raw NUL byte");
         } else if (read_result == SERIAL_TRANSPORT_READ_ERROR) {
             ESP_LOGW(TAG, "serial transport read error");
             vTaskDelay(pdMS_TO_TICKS(10));

@@ -1,12 +1,41 @@
 # Character Dock 项目状态
 
-更新时间：2026-10-03
+更新时间：2026-10-05
 
-## Protocol V0.2（规范 FROZEN；固件/桌面端未实现）
+## 当前正式 checkpoint：Firmware Protocol V0.2
+
+- Protocol V0.2 specification：**FROZEN**；V0.1/V0.2 协议文件均未修改。
+- Firmware V0.2 implementation：**IMPLEMENTED**。
+- Firmware V0.2 software validation：**PASS**；85/85 host tests、ESP-IDF v5.5.5 build/size、diff-check 通过，image 252,625 bytes，app partition 约 76% free。最终只读 code review：**NO BLOCKER**。本轮提交前再次执行全部软件回归，结果以本次报告/Git checkpoint 为准。
+- Firmware V0.2 hardware validation：**PASS within planned yaw lifecycle scope**。真机结果来自用户报告，不是本次 Agent 操作硬件；下方旧阶段未实现/未验证的说明为历史 checkpoint，不覆盖本节最新状态。
+- Desktop V0.2 implementation：**NOT IMPLEMENTED**；下一主任务为 Implement Protocol V0.2 in desktop client，本轮不修改 app。
+- 安全启动通过：ESP32-S3、16MB flash、正常 boot、EN HIGH、无自动运动、无 panic/assert/WDT/reboot loop；Ping 的 pong 包含 `protocol_version:"0.2"`。
+- 正常 motion：ACK -> 实体约 +45° -> 唯一 `motion_result completed`、`position_valid=true`；随后请求 0°正常 ACK/completed，实体平滑回到人工 session zero。
+- active motion 中 Stop：Stop ACK 后实体提前停止；原 motion 唯一 `stopped`、`position_valid=false`。之后 absolute motion 明确返回 `position_unknown`，电机不动。
+- busy：A active 时 B 返回 `busy`，B 无 ACK/result/物理动作；A 不受影响并 completed。终态边界：收到 A completed 后不 sleep、不等日志立即发送 B，B 立刻 ACK 后 completed，已验证 cleanup/release-before-result 的正常生命周期边界。
+- `speed_dps=1` 的协议合法 motion 返回 `unrepresentable_motion`，无 ACK/result/物理动作。idle Stop ACK no-op，不产生 result、不破坏位置可信度；之后 absolute motion 正常 ACK/completed、position_valid=true，实体约 +45° -> 0°。
+- **未做真实故障注入**：真实 watchdog 卡死、RMT peripheral 故障、GPIO API/电气故障、EN 断线/短路、TMC2209 本体故障及 fault isolation 物理反馈确认。相关 fault 路径仅有软件/host injection 证据，不能称 all fault paths hardware validated。
+- 当前仅 yaw、open-loop、无 encoder/homing；Stop 后 UNKNOWN，重启重新建立临时软件 session zero，不代表物理回零或精确绝对角度。EN 产品级 hold/release 策略未最终冻结；多轴、负载、长期可靠性仍未验证。
+- 已知观察：当前环境打开 COM7 可能触发 ESP32 reset；startup log sink 切换附近偶见一行乱码/拼接，已测 runtime protocol JSON frame 保持完整。目前不是 blocker，但保留为后续复验观察。
+- 本轮只同步文档、软件回归和正式 Git checkpoint；不开发新功能、不 flash、不 monitor、不执行新的真机运动。
+
+## 历史工作区 checkpoint：V0.2 Stop/timeout B1 修复（2026-10-04）
+
+- 当前稳定 HEAD 为 `03f1715`；V0.2 固件实现与本次 B1 修复仍未提交。以下旧 checkpoint 的 HEAD、测试数量和实现状态是历史记录，不代表当前工作区。
+- B1 根因：worker 最后一次非阻塞 terminal 检查后，Stop 可先绑定；旧 timeout 路径仍用通用 cleanup claim，可能覆盖 Stop 并错误执行 EN HIGH fault isolation。
+- 新增纯状态 `motion_transaction_claim_timeout()`，与 Stop bind 使用同一 controller `s_lock`；Stop 已绑定时返回 STOP_WON，不改变 ownership；timeout 先取得 CLEANUP 时同时固定 timeout cause，后到 Stop 不可改写。executor 操作和 TX 均在锁外。
+- worker 保留 deadline -> `wait(0)` 收取 completion/fault -> 原子 timeout claim 的顺序；Stop 赢时回到正常 Stop 路径，STEP LOW、EN unchanged、position UNKNOWN，不锁存 fault；timeout 赢时沿用 EN HIGH safety barrier 与 `failed/execution_timeout`。
+- 2026-10-04 实际验证：全部 **85/85 host tests PASS**（原 76 项 + 9 项 B1 回归）；`idf.py build` 成功，确认 `Project build complete.`；`idf.py size` 成功，total image 252,625 bytes，bin `0x3db40`，app partition 76% 空闲，DIRAM 92,371 bytes（27.03%）。
+- 新增确定性交错覆盖最后 `wait(0)` 后/timeout claim 前 Stop、timeout commit 后 Stop、deadline 时 completion 优先、正常 Stop EN unchanged、exactly-once、Stop ACK 失败仍取消，以及未 ACK/旧 generation/其它 cleanup owner 拒绝 timeout。
+- 本次未修改 wire protocol、UART serialization、executor 波形、GPIO、10 us HIGH、18 dps/160 pps、watchdog 策略或 ACK acceptance boundary；仅修复 B1 并增加回归与交接记录。
+- 已知 B1 经代码修复和软件回归通过；下一步仅进行最终 code review，随后按用户授权独立进行 V0.2 hardware validation。本次未 flash、未操作硬件、未 commit/push。
+- V0.2 真机验证未执行。历史 V0.1 yaw/Action Engine 真机结果不能替代 V0.2 验收；位置仍为 open-loop session estimate。灾难级 EN 控制路径失效、TX 失败/断线交付限制，以及多轴/负载/长期可靠性仍不属于本次软件验证结论。
+
+## Protocol V0.2（规范 FROZEN；固件工作区已实现，桌面端未实现）
 
 - `docs/PROTOCOL_V0.2.md` 已冻结为正式 wire contract；`docs/PROTOCOL_V0.2_DRAFT.md` 已移除。`docs/PROTOCOL_V0.1.md` 完全未修改，仍保持冻结。
 - 冻结内容包括 accepted-only ACK、带原 motion `seq` / `motion_id` 的唯一 `motion_result`、终态发送须晚于位置提交和 cleanup、Stop/complete 唯一终态规则、idle stop no-op、`position_valid`、四种请求拒绝码、两种 `failure_code`、整体执行 watchdog 要求及断线后的 outcome/position UNKNOWN 规则。
-- **Firmware V0.2 implementation: NOT IMPLEMENTED。Desktop V0.2 implementation: NOT IMPLEMENTED。V0.2 hardware validation: NOT PERFORMED。** 当前设备和桌面端仍使用 V0.1；Action Engine 尚不能依赖 V0.2 终态自动串行动作。
+- **Firmware V0.2 implementation: IMPLEMENTED。Software validation: PASS。Hardware validation: PASS within planned yaw lifecycle scope。Desktop V0.2 implementation: NOT IMPLEMENTED。** 当前已包含 V0.2 拒绝响应、motion_result、watchdog、runtime TX serialization 和 B1 原子裁决；用户已报告刷入设备并完成限定范围验收。Action Engine 尚不能依赖 V0.2 终态自动串行动作。
 
 ## Action Engine Phase 1（针对性 yaw 真机端到端验证通过）
 

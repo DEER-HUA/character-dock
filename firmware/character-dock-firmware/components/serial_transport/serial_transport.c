@@ -1,8 +1,12 @@
 #include "serial_transport.h"
 
 #include <string.h>
+#include <stdarg.h>
+#include <stdio.h>
+#include <stdlib.h>
 #include "driver/uart.h"
 #include "esp_log.h"
+#include "freertos/semphr.h"
 
 #define SERIAL_TRANSPORT_UART_NUM UART_NUM_0
 #define SERIAL_TRANSPORT_BAUD_RATE 115200
@@ -10,9 +14,43 @@
 #define SERIAL_TRANSPORT_TX_BUFFER_SIZE 1024
 
 static const char *TAG = "serial_transport";
+static SemaphoreHandle_t s_tx_mutex;
+
+static int serial_transport_write(const char *bytes, size_t length)
+{
+    if (!s_tx_mutex || xSemaphoreTake(s_tx_mutex, portMAX_DELAY) != pdTRUE) return -1;
+    const int written = uart_write_bytes(SERIAL_TRANSPORT_UART_NUM, bytes, length);
+    xSemaphoreGive(s_tx_mutex);
+    return written;
+}
+
+static int serial_transport_log_vprintf(const char *format, va_list args)
+{
+    char local[256];
+    va_list copy;
+    va_copy(copy, args);
+    const int length = vsnprintf(local, sizeof(local), format, copy);
+    va_end(copy);
+    if (length < 0) return -1;
+    if (length == 0) return 0;
+    char *text = local;
+    if ((size_t)length >= sizeof(local)) {
+        text = malloc((size_t)length + 1);
+        if (!text) return -1; // Never fall back to ROM console or recursively log a TX failure.
+        va_copy(copy, args);
+        const int formatted = vsnprintf(text, (size_t)length + 1, format, copy);
+        va_end(copy);
+        if (formatted != length) { free(text); return -1; }
+    }
+    const int written = serial_transport_write(text, (size_t)length);
+    if (text != local) free(text);
+    return written == length ? length : -1;
+}
 
 void serial_transport_init(void)
 {
+    s_tx_mutex = xSemaphoreCreateMutex();
+    ESP_ERROR_CHECK(s_tx_mutex ? ESP_OK : ESP_ERR_NO_MEM);
     const uart_config_t uart_config = {
         .baud_rate = SERIAL_TRANSPORT_BAUD_RATE,
         .data_bits = UART_DATA_8_BITS,
@@ -30,6 +68,9 @@ void serial_transport_init(void)
         NULL,
         0));
     ESP_ERROR_CHECK(uart_param_config(SERIAL_TRANSPORT_UART_NUM, &uart_config));
+
+    // Runtime logs and complete protocol frames now share the driver TX queue and mutex.
+    esp_log_set_vprintf(serial_transport_log_vprintf);
 
     ESP_LOGI(TAG, "serial transport initialized at %d baud", SERIAL_TRANSPORT_BAUD_RATE);
 }
@@ -93,12 +134,16 @@ serial_transport_read_result_t serial_transport_read_line(char *buffer, size_t b
     return SERIAL_TRANSPORT_READ_IN_PROGRESS;
 }
 
-void serial_transport_write_line(const char *line)
+bool serial_transport_write_line(const char *line)
 {
-    if (line == NULL) {
-        return;
-    }
-
-    uart_write_bytes(SERIAL_TRANSPORT_UART_NUM, line, strlen(line));
-    uart_write_bytes(SERIAL_TRANSPORT_UART_NUM, "\n", 1);
+    if (!line || !s_tx_mutex) return false;
+    size_t length = 0;
+    while (length <= SERIAL_TRANSPORT_MAX_JSON_LENGTH && line[length]) ++length;
+    if (!length || length > SERIAL_TRANSPORT_MAX_JSON_LENGTH ||
+        strchr(line, '\n') || strchr(line, '\r')) return false;
+    char frame[SERIAL_TRANSPORT_MAX_JSON_LENGTH + 1];
+    memcpy(frame, line, length);
+    frame[length] = '\n';
+    const int written = serial_transport_write(frame, length + 1);
+    return written == (int)(length + 1);
 }

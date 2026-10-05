@@ -23,9 +23,24 @@ STUBS = {
     "freertos/FreeRTOS.h": """#pragma once
 #include <stdint.h>
 typedef uint32_t TickType_t;
+typedef int BaseType_t;
+#define pdTRUE 1
+#define portMAX_DELAY UINT32_MAX
+""",
+    "freertos/semphr.h": """#pragma once
+#include "FreeRTOS.h"
+typedef void *SemaphoreHandle_t;
+SemaphoreHandle_t xSemaphoreCreateMutex(void);
+BaseType_t xSemaphoreTake(SemaphoreHandle_t, TickType_t);
+BaseType_t xSemaphoreGive(SemaphoreHandle_t);
 """,
     "esp_log.h": """#pragma once
 #include <stdlib.h>
+#include <stdarg.h>
+typedef int (*vprintf_like_t)(const char *, va_list);
+vprintf_like_t esp_log_set_vprintf(vprintf_like_t);
+#define ESP_OK 0
+#define ESP_ERR_NO_MEM 2
 #define ESP_LOGI(tag, ...) ((void)(tag))
 #define ESP_LOGW(tag, ...) ((void)(tag))
 #define ESP_ERROR_CHECK(result) do { if ((result) != 0) abort(); } while (0)

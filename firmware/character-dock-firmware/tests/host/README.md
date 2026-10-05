@@ -1,8 +1,9 @@
-# 输入安全主机测试
+# 固件主机回归测试
 
-测试编译真实的 `serial_transport.c`、`json_lexical.c`、`protocol.c` 和现有
-ESP-IDF 安装中的 cJSON。UART 使用内存字节流 shim；controller 接受回调仅计数，
-不链接 GPIO、RMT 或实际 motion_controller，也不打开串口。
+输入安全测试编译真实的 `serial_transport.c`、`json_lexical.c`、`protocol.c` 和现有
+ESP-IDF 安装中的 cJSON。UART 使用内存字节流 shim；此组 controller 回调仅计数。
+transaction/worker 与 V0.2 联合测试使用真实 motion_controller 状态机/worker，
+以可控 task、clock、executor shim 注入竞争和故障。不链接真实 GPIO/RMT，不打开串口。
 
 需要 Python 3 和本机 C 编译器（GCC、Clang 或 TinyCC），不使用 Xtensa 编译器。
 编译产物与测试头文件位于临时目录，测试结束自动清理；不增加 Python 包依赖。
@@ -24,3 +25,36 @@ python -m unittest discover -s tests/host -v
 测试覆盖非法数字、控制字符/escape、NUL、CR 正文、CRLF、511/512/513-byte 边界、
 超长与无效帧恢复、分块/多帧，以及合法 ping/stop/yaw 的协议回归。
 词法函数只检查 token，JSON 对象/数组结构仍由 cJSON 验证。
+
+## V0.2 验证边界
+
+- `test_motion_transactions.py` / `test_motion_worker.py` 保留 generation 所有权、
+  cleanup busy、迟到通知隔离，并验证 ACK 之前不能启动和 Stop 先绑定时不能被 completion 覆盖。
+- `test_protocol_v02.py` 联合验证 pong 版本、ACK/终态顺序、拒绝码、零步数、Stop/完成竞争、
+  运行/清理故障、watchdog、旧 cleanup 无副作用、事件输出时下一事务可接受，
+  并检查每个输出的字段集合、failure_code 条件、原 seq/motion_id 和 512-byte 正文上限。
+- watchdog 使用实际整数 profile 周期之和 + 50% 余量 + 1 秒内部开销，
+  从 ACK 成功写入开始；400 pulses @ 18 deg/s 的预算为 4.75 秒。
+  此策略不使用 `duration_ms` 覆盖速度，也不以 timeout 推断完成。
+- `test_serial_tx.py` 使用两个真实 host 线程及 OS mutex；UART shim 每字节让出 CPU，
+  验证 ACK/error/pong 与 motion_result 共 120 帧不互相插字节，另检查 TX 正文长度/LF。
+  新增三线程测试经过实际安装的 log vprintf sink 输出 400 个日志单元和 400 条协议帧，
+  同时覆盖短日志、超过 256 bytes 的日志和堆格式化路径。TinyCC/Windows 的旧 MSVCRT
+  `vsnprintf` 截断返回值由测试适配为 newlib 的 C99 语义；不替换生产 TX、mutex 或格式化逻辑。
+  Windows 使用 Win32，其他平台使用 pthread；链接参数覆盖时需保留该平台必要的线程库。
+- `test_stepper_executor.py` 编译真实 executor/profile 源码，使用 GPIO/RMT/信号量 shim，
+  验证 10 us HIGH、15-bit LOW、整数 rounding 边界、零步数、160 pps 基线、镜像 ramp、
+  preflight/start 共用校验、正常 Stop 的 EN unchanged，以及 RMT disable 失败时的 EN HIGH
+  隔离与 FAULT 锁存。atomic shim 仅模拟串行 ISR 注入，不证明真实多核原子操作或物理电平。
+- V0.2 联合测试还覆盖 EN 隔离确认之前不发布终态、fault 后拒绝新 motion、deadline 后
+  收取既有 completion/fault、正数 short-write、Stop ACK TX 失败与终态 TX 失败不回放。
+  如果 EN 隔离 API 未成功，controller 保留 CLEANUP 所有权并重试，不声称安全终态；
+  此保守路径不能用来承诺 GPIO 永久失效情况下仍可交付有限终态。
+- Stop/timeout 回归在实际 worker 的最后一次 `wait(0)` 返回 still-running 后、
+  timeout claim 取得 controller 锁之前注入 Stop；另在 timeout CLEANUP 提交后、
+  fault cleanup 前注入 Stop。检查正常 Stop EN unchanged、无 fault isolation、
+  timeout 首因不被改写、deadline 已到但 completion 可收取时仍 completed，
+  以及各交错恰好一个终态。状态层另覆盖未 ACK、旧 generation 和其它 cleanup owner。
+  注入只在 host 的锁/executor shim 内，不向固件添加测试 hook、delay 或优先级策略。
+
+所有测试都是软件验证，不构成 V0.2 真机、RMT 时序、物理串口延迟或故障电气安全验收。

@@ -17,6 +17,12 @@ typedef enum {
     MOTION_TRANSACTION_FAULT,
 } motion_transaction_result_t;
 
+typedef enum {
+    MOTION_TRANSACTION_TIMEOUT_UNAVAILABLE,
+    MOTION_TRANSACTION_TIMEOUT_STOP_WON,
+    MOTION_TRANSACTION_TIMEOUT_CLAIMED,
+} motion_transaction_timeout_claim_t;
+
 // Pure state transitions. The controller must serialize every access with its lock.
 typedef struct {
     uint64_t last_generation;
@@ -26,16 +32,25 @@ typedef struct {
     int32_t current_steps;
     int32_t target_steps;
     bool output_started;
+    bool acknowledged;
+    bool timeout_committed;
+    unsigned int stop_replies_pending;
     bool position_valid;
     bool fault;
 } motion_transaction_state_t;
 
 void motion_transaction_init(motion_transaction_state_t *state);
 uint64_t motion_transaction_begin(motion_transaction_state_t *state, int32_t target_steps);
+bool motion_transaction_acknowledge(motion_transaction_state_t *state, uint64_t generation);
+bool motion_transaction_abandon(motion_transaction_state_t *state, uint64_t generation);
 bool motion_transaction_matches(const motion_transaction_state_t *state, uint64_t generation);
 bool motion_transaction_request_stop(motion_transaction_state_t *state, uint64_t generation);
 bool motion_transaction_stop_requested(const motion_transaction_state_t *state, uint64_t generation);
+bool motion_transaction_stop_replied(motion_transaction_state_t *state, uint64_t generation);
+bool motion_transaction_claim_completion(motion_transaction_state_t *state, uint64_t generation);
 bool motion_transaction_mark_running(motion_transaction_state_t *state, uint64_t generation);
 bool motion_transaction_claim_cleanup(motion_transaction_state_t *state, uint64_t generation);
+motion_transaction_timeout_claim_t motion_transaction_claim_timeout(motion_transaction_state_t *state,
+                                                                   uint64_t generation);
 bool motion_transaction_finish(motion_transaction_state_t *state, uint64_t generation,
                                motion_transaction_result_t result);

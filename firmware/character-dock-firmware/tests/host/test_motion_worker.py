@@ -35,7 +35,12 @@ BaseType_t xTaskCreatePinnedToCore(TaskFunction_t, const char *, uint32_t, void 
                                  unsigned int, TaskHandle_t *, int);
 BaseType_t xTaskNotifyGive(TaskHandle_t);
 uint32_t ulTaskNotifyTake(BaseType_t, TickType_t);
+void vTaskDelay(TickType_t);
 static inline int xPortGetCoreID(void) { return 0; }
+""",
+    "esp_timer.h": """#pragma once
+#include <stdint.h>
+int64_t esp_timer_get_time(void);
 """,
     "esp_err.h": """#pragma once
 typedef int esp_err_t;
@@ -47,24 +52,16 @@ typedef int esp_err_t;
 static inline const char *esp_err_to_name(esp_err_t err) { (void)err; return "shim"; }
 """,
     "esp_log.h": """#pragma once
+#include <stdarg.h>
+typedef int (*vprintf_like_t)(const char *, va_list);
+vprintf_like_t esp_log_set_vprintf(vprintf_like_t);
 void host_log(const char *, const char *, ...);
 #define ESP_LOGI(...) host_log(__VA_ARGS__)
 #define ESP_LOGW(...) host_log(__VA_ARGS__)
 #define ESP_LOGE(...) host_log(__VA_ARGS__)
 """,
-    "stepper_executor.h": """#pragma once
-#include <stdbool.h>
-#include <stddef.h>
-#include <stdint.h>
-#include "esp_err.h"
-#include "freertos/FreeRTOS.h"
-typedef struct stepper_executor stepper_executor_t;
-typedef struct { int step_gpio, dir_gpio, en_gpio; size_t max_pulses; } stepper_executor_config_t;
-esp_err_t stepper_executor_init(const stepper_executor_config_t *, stepper_executor_t **);
-esp_err_t stepper_executor_enable(stepper_executor_t *, bool);
-esp_err_t stepper_executor_start(stepper_executor_t *, int, const uint32_t *, size_t);
-esp_err_t stepper_executor_wait(stepper_executor_t *, TickType_t);
-esp_err_t stepper_executor_stop(stepper_executor_t *);
+    "driver/gpio.h": """#pragma once
+typedef int gpio_num_t;
 """,
 }
 
@@ -85,11 +82,12 @@ class MotionWorkerTests(unittest.TestCase):
         cls.exe = build / ("worker.exe" if os.name == "nt" else "worker")
         component = FIRMWARE / "components/motion_controller"
         includes = [build / "stubs", component, component / "include",
-                    FIRMWARE / "components/protocol/include"]
+                    FIRMWARE / "components/protocol/include", FIRMWARE / "components/stepper_executor/include"]
         subprocess.run([cc, "-std=c11", "-Wall", "-Wextra",
                         *json.loads(os.environ.get("HOST_CFLAGS_JSON", "[]")),
                         *[f"-I{path}" for path in includes],
                         str(component / "motion_transaction.c"),
+                        str(FIRMWARE / "components/stepper_executor/stepper_profile.c"),
                         str(Path(__file__).with_name("motion_worker_cases.c")),
                         "-o", str(cls.exe),
                         *json.loads(os.environ.get("HOST_LDFLAGS_JSON", "[]" if os.name == "nt" else '["-lm"]'))], check=True)

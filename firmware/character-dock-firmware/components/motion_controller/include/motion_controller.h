@@ -7,6 +7,9 @@
 #define MOTION_CONTROLLER_MAX_PULSES 6400
 
 esp_err_t motion_controller_init(const stepper_executor_config_t *yaw_config);
-// One in-flight transaction only. No queue; false means not accepted.
-bool motion_controller_request_yaw(const protocol_yaw_motion_t *motion, void *context);
-bool motion_controller_request_stop(void *context);
+// Reserve before ACK; release the worker only after the complete ACK was sent.
+protocol_accept_result_t motion_controller_request_yaw(const protocol_yaw_motion_t *motion,
+                                                       uint64_t *ticket, void *context);
+protocol_accept_result_t motion_controller_request_stop(uint64_t *ticket, void *context);
+void motion_controller_motion_replied(uint64_t ticket, bool sent, void *context);
+void motion_controller_stop_replied(uint64_t ticket, bool sent, void *context);

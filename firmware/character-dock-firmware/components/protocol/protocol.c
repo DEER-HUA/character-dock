@@ -13,16 +13,34 @@ static protocol_stop_handler_t s_stop_handler;
 static void *s_stop_context;
 static protocol_motion_handler_t s_motion_handler;
 static void *s_motion_context;
+static protocol_reply_handler_t s_motion_replied;
+static protocol_reply_handler_t s_stop_replied;
+static protocol_output_handler_t s_output_handler;
+static void *s_output_context;
 
-void protocol_set_motion_handler(protocol_motion_handler_t handler, void *context)
+typedef struct {
+    protocol_reply_handler_t replied;
+    void *context;
+    uint64_t ticket;
+} protocol_pending_reply_t;
+
+void protocol_set_output_handler(protocol_output_handler_t handler, void *context)
+{
+    s_output_handler = handler;
+    s_output_context = context;
+}
+
+void protocol_set_motion_handler(protocol_motion_handler_t handler, protocol_reply_handler_t replied, void *context)
 {
     s_motion_handler = handler;
+    s_motion_replied = replied;
     s_motion_context = context;
 }
 
-void protocol_set_stop_handler(protocol_stop_handler_t handler, void *context)
+void protocol_set_stop_handler(protocol_stop_handler_t handler, protocol_reply_handler_t replied, void *context)
 {
     s_stop_handler = handler;
+    s_stop_replied = replied;
     s_stop_context = context;
 }
 
@@ -48,7 +66,7 @@ static bool protocol_build_pong(int seq, char *response, size_t response_size)
 
     const int written = snprintf(response,
                                  response_size,
-                                 "{\"type\":\"pong\",\"seq\":%d,\"device\":\"character_dock\",\"fw_version\":\"%s\"}",
+                                 "{\"type\":\"pong\",\"seq\":%d,\"device\":\"character_dock\",\"fw_version\":\"%s\",\"protocol_version\":\"0.2\"}",
                                  seq,
                                  s_firmware_version);
     return written > 0 && (size_t)written < response_size;
@@ -221,7 +239,22 @@ static const char *protocol_validate_yaw(const cJSON *root, protocol_yaw_motion_
     return NULL;
 }
 
-bool protocol_build_response(const char *line, char *response, size_t response_size)
+static bool protocol_build_rejection(int seq, protocol_accept_result_t result,
+                                     char *response, size_t response_size)
+{
+    const char *code = "device_fault";
+    const char *message = "controller is unavailable";
+    switch (result) {
+    case PROTOCOL_REJECT_BUSY: code = "busy"; message = "motion is active"; break;
+    case PROTOCOL_REJECT_POSITION_UNKNOWN: code = "position_unknown"; message = "yaw position is unknown"; break;
+    case PROTOCOL_REJECT_UNREPRESENTABLE: code = "unrepresentable_motion"; message = "requested motion cannot be represented"; break;
+    default: break;
+    }
+    return protocol_build_error_response(true, seq, code, message, response, response_size);
+}
+
+static bool protocol_build_response(const char *line, char *response, size_t response_size,
+                                    protocol_pending_reply_t *pending)
 {
     if (line == NULL || line[0] == '\0') {
         return false;
@@ -358,17 +391,19 @@ bool protocol_build_response(const char *line, char *response, size_t response_s
             cJSON_Delete(root);
             return false;
         }
-        const bool accepted = s_motion_handler && s_motion_handler(&motion, s_motion_context);
+        motion.seq = seq;
+        uint64_t ticket = 0;
+        const protocol_accept_result_t accepted = s_motion_handler
+            ? s_motion_handler(&motion, &ticket, s_motion_context) : PROTOCOL_REJECT_DEVICE_FAULT;
         cJSON_Delete(root);
-        if (!accepted) {
-            response[0] = '\0';
-            // V0.1 has no busy/position-unknown/controller-fault error code.
-            ESP_LOGW(TAG, "motion seq=%d not accepted; no protocol response (V0.1 limitation)", seq);
+        if (accepted != PROTOCOL_ACCEPTED) {
+            return protocol_build_rejection(seq, accepted, response, response_size);
         }
-        return accepted;
+        *pending = (protocol_pending_reply_t) { s_motion_replied, s_motion_context, ticket };
+        return true;
     }
 
-    if (strcmp(type->valuestring, "stop") == 0 && s_stop_handler != NULL) {
+    if (strcmp(type->valuestring, "stop") == 0) {
         // Prepare the response before invoking the controller acceptance hook.
         const int written = snprintf(response, response_size,
                                      "{\"type\":\"ack\",\"seq\":%d,\"request_type\":\"stop\"}", seq);
@@ -376,13 +411,14 @@ bool protocol_build_response(const char *line, char *response, size_t response_s
             cJSON_Delete(root);
             return false;
         }
-        const bool accepted = s_stop_handler(s_stop_context);
+        uint64_t ticket = 0;
+        const protocol_accept_result_t accepted = s_stop_handler
+            ? s_stop_handler(&ticket, s_stop_context) : PROTOCOL_REJECT_DEVICE_FAULT;
         cJSON_Delete(root);
-        if (!accepted) {
-            response[0] = '\0';
-            ESP_LOGW(TAG, "stop seq=%d not accepted; controller unavailable", seq);
-            return false;
+        if (accepted != PROTOCOL_ACCEPTED) {
+            return protocol_build_rejection(seq, accepted, response, response_size);
         }
+        *pending = (protocol_pending_reply_t) { s_stop_replied, s_stop_context, ticket };
         return true;
     }
 
@@ -395,4 +431,52 @@ bool protocol_build_response(const char *line, char *response, size_t response_s
                                                   response_size);
     cJSON_Delete(root);
     return ok;
+}
+
+bool protocol_handle_line(const char *line)
+{
+    if (!s_output_handler) return false;
+    char response[PROTOCOL_BUFFER_SIZE];
+    protocol_pending_reply_t pending = {0};
+    if (!protocol_build_response(line, response, sizeof(response), &pending)) return false;
+    const bool sent = s_output_handler(response, s_output_context);
+    if (pending.replied) pending.replied(pending.ticket, sent, pending.context);
+    return sent;
+}
+
+bool protocol_send_error(bool has_seq, int seq, const char *code, const char *message)
+{
+    char response[PROTOCOL_BUFFER_SIZE];
+    return s_output_handler && protocol_build_error_response(has_seq, seq, code, message,
+                                                             response, sizeof(response)) &&
+           s_output_handler(response, s_output_context);
+}
+
+bool protocol_send_motion_result(const protocol_motion_result_t *result)
+{
+    if (!s_output_handler || !result || result->seq < 0 ||
+        !protocol_is_valid_motion_id(result->motion_id)) return false;
+    const char *outcome;
+    switch (result->outcome) {
+    case PROTOCOL_MOTION_COMPLETED: outcome = "completed"; break;
+    case PROTOCOL_MOTION_STOPPED: outcome = "stopped"; break;
+    case PROTOCOL_MOTION_FAILED: outcome = "failed"; break;
+    default: return false;
+    }
+    char response[PROTOCOL_BUFFER_SIZE];
+    int written;
+    if (result->outcome == PROTOCOL_MOTION_FAILED) {
+        const char *failure = result->failure == PROTOCOL_FAILURE_EXECUTION_TIMEOUT ? "execution_timeout" :
+                              result->failure == PROTOCOL_FAILURE_DEVICE_FAULT ? "device_fault" : NULL;
+        if (!failure) return false;
+        written = snprintf(response, sizeof(response),
+            "{\"type\":\"motion_result\",\"seq\":%d,\"motion_id\":\"%s\",\"outcome\":\"%s\",\"position_valid\":%s,\"failure_code\":\"%s\"}",
+            result->seq, result->motion_id, outcome, result->position_valid ? "true" : "false", failure);
+    } else {
+        if (result->failure != PROTOCOL_FAILURE_NONE) return false;
+        written = snprintf(response, sizeof(response),
+            "{\"type\":\"motion_result\",\"seq\":%d,\"motion_id\":\"%s\",\"outcome\":\"%s\",\"position_valid\":%s}",
+            result->seq, result->motion_id, outcome, result->position_valid ? "true" : "false");
+    }
+    return written > 0 && (size_t)written < sizeof(response) && s_output_handler(response, s_output_context);
 }

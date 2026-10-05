@@ -51,7 +51,7 @@ class MotionTransactionTests(unittest.TestCase):
     def test_stop_before_output_preserves_session_position(self):
         self.case("stop_before_start")
 
-    def test_confirmed_completion_with_pending_stop(self):
+    def test_stop_binding_wins_later_confirmed_completion(self):
         self.case("completion_with_stop")
 
     def test_cleanup_ownership_and_fault(self):
@@ -59,6 +59,15 @@ class MotionTransactionTests(unittest.TestCase):
 
     def test_generation_never_wraps_or_reuses_identity(self):
         self.case("generation_exhaustion")
+
+    def test_stop_binding_blocks_timeout_before_and_after_ack(self):
+        self.case("stop_wins_timeout")
+
+    def test_timeout_commit_blocks_stop_and_nonfault_terminal(self):
+        self.case("timeout_wins_stop")
+
+    def test_timeout_rejects_unacked_stale_and_other_cleanup_owner(self):
+        self.case("timeout_guards")
 
 
 if __name__ == "__main__":

@@ -1,8 +1,19 @@
 # Character Dock 已定决策
 
-更新时间：2026-10-03
+更新时间：2026-10-05
 
 本文档记录已经定死的重要决定。后续 Agent 不要随意推翻；如确实需要改变，必须先向用户说明影响并获得明确确认。
+
+## Firmware V0.2 正式 checkpoint 与验收边界（2026-10-05）
+
+- Protocol V0.1/V0.2 均 FROZEN，本轮未修改 wire contract；Firmware V0.2 已实现，Desktop V0.2 尚未实现。后文旧阶段未实现/未冻结的状态说明属于历史记录，当前 wire 约束以冻结协议为准。
+- 已实现工程决定：Stop bind 与 timeout CLEANUP/cause commit 在同一 controller s_lock 内原子裁决；generation 不复用；ACK 只表示 accepted，executor 在完整 ACK transport acceptance 后运行；终态在必要 cleanup、位置提交和 active release 后由局部快照发送，TX 失败不重放。
+- runtime log/protocol 共用 transport mutex 与 UART driver TX；整数 STEP profile 使用单一事实源，HIGH 保持 10 us。正常成功 Stop 保持 EN；fault cleanup 优先 EN HIGH isolation 并锁存 fault。这些是当前执行策略，不表示 EN 产品级 hold/release 策略已最终冻结。
+- 软件证据：85/85 host tests、ESP-IDF v5.5.5 build/size、diff-check PASS；image 252,625 bytes、app partition 约 76% free；最终 code review NO BLOCKER。
+- 用户报告的真机证据限定为 ESP32-S3 + TMC2209 + yaw motor 的 planned normal/lifecycle scope：安全启动、0.2 pong、正常约 +45°及回 session zero、Stop ACK/唯一 stopped、UNKNOWN 拒绝、busy 拒绝且不影响原动作、completed 后零延时下一 motion、不可表示低速拒绝、idle Stop no-op 与后续正常 motion。
+- 未进行真实 watchdog 卡死、RMT/GPIO/电气、EN 断线/短路或 TMC2209 本体故障注入，也没有 fault isolation 物理反馈确认；不能将 host fault injection 等同于 all fault paths hardware validated。
+- 当前 yaw 是无 encoder/homing 的 open-loop session estimate；重启重建临时零点，Stop 后 UNKNOWN。COM7 打开可能触发 reset；startup log sink 切换附近偶见乱码/拼接，已测 runtime JSON 完整，作为非 blocker 的 known observation 保留。
+- 下一主任务为 Desktop Protocol V0.2 implementation；本轮仅收尾 checkpoint，不开发桌面功能、不新增硬件测试。
 
 ## 开发环境
 

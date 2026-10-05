@@ -18,4 +18,5 @@ typedef enum {
 
 void serial_transport_init(void);
 serial_transport_read_result_t serial_transport_read_line(char *buffer, size_t buffer_size, TickType_t timeout_ticks);
-void serial_transport_write_line(const char *line);
+// Serialize each bounded body + LF as one complete UART write; false means TX failed.
+bool serial_transport_write_line(const char *line);

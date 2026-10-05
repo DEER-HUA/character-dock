@@ -26,6 +26,12 @@ typedef struct {
     size_t max_pulses;
 } stepper_executor_config_t;
 
+// Pure timing helpers: no GPIO/RMT access. The returned integer profile is used unchanged by start.
+esp_err_t stepper_executor_validate_profile(const uint32_t *period_us, size_t pulse_count);
+esp_err_t stepper_executor_build_profile(size_t pulse_count, double peak_pps, double start_pps,
+                                       size_t max_ramp_pulses, uint32_t *period_us,
+                                       size_t capacity, uint64_t *waveform_us);
+
 // Serialize calls on the core that initialized the channel; wait or stop before restarting.
 esp_err_t stepper_executor_init(const stepper_executor_config_t *config, stepper_executor_t **out);
 esp_err_t stepper_executor_enable(stepper_executor_t *axis, bool enable);
@@ -34,4 +40,7 @@ esp_err_t stepper_executor_start(stepper_executor_t *axis, int dir_level,
 esp_err_t stepper_executor_wait(stepper_executor_t *axis, TickType_t timeout_ticks);
 // Successful stop forces STEP LOW and preserves EN; disable driver explicitly for cleanup.
 esp_err_t stepper_executor_stop(stepper_executor_t *axis);
+// ESP_OK proves EN HIGH isolation, even if best-effort RMT/STEP cleanup failed.
+// Always latches FAULT; a non-OK return does NOT prove isolation and must not release the transaction.
+esp_err_t stepper_executor_fault_cleanup(stepper_executor_t *axis);
 stepper_executor_state_t stepper_executor_state(const stepper_executor_t *axis);

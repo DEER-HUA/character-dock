@@ -1,6 +1,8 @@
 # Character Dock 下一步任务
 
-更新时间：2026-10-03
+更新时间：2026-10-05
+
+当前主任务：**Implement Protocol V0.2 in desktop client**。固件 V0.2 已实现，85/85 软件回归及计划内 yaw normal/lifecycle 真机验收通过；最终 review NO BLOCKER。历史完成项中的旧实现状态不代表当前 checkpoint。本轮仅整理文档/commit/push，不开始 desktop implementation。
 
 状态标记只使用：
 
@@ -59,7 +61,10 @@
 | 状态 | 任务 | 验收标准 |
 | --- | --- | --- |
 | DONE | Action Engine Phase 1 checkpoint 与推送 | commit `6698823` 已推送，两个 `.vscode/` 配置未跟踪 |
-| TODO | Implement frozen Protocol V0.2 in firmware | 按 `docs/PROTOCOL_V0.2.md` 实现拒绝响应、motion_result、唯一终态、Stop 竞争裁决与 overall execution watchdog；随后独立验证桌面端兼容性。此任务尚未开始 |
+| DONE | Firmware V0.2 实现及 B1 Stop/timeout 修复的软件验证 | 同一 controller 锁内裁决 Stop bind / timeout CLEANUP claim；全部 85/85 host tests、build、size 通过，纳入本次正式 checkpoint |
+| DONE | B1 修复后的最终刷机前 code review | NO BLOCKER；ownership、唯一终态、ACK、normal Stop EN unchanged 与 lock-order 已审查，协议未修改 |
+| DONE | V0.2 planned yaw normal/lifecycle hardware validation | 用户报告安全 boot、0.2 pong、motion completed/回零、Stop/stopped、position_unknown、busy、终态后立即下一 motion、unrepresentable_motion、idle Stop 及后续 motion 均通过；非真实 fault injection 验收 |
+| TODO | Implement Protocol V0.2 in desktop client | capability protocol_version=0.2、motion_result parsing、accepted/completed 分离、四种拒绝码与 terminal-driven Action Engine；本轮不开始实现 |
 
 ## 暂不开始的任务
 

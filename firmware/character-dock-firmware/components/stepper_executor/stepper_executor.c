@@ -1,4 +1,5 @@
 #include "stepper_executor.h"
+#include "stepper_timing.h"
 
 #include <stdatomic.h>
 #include <stdlib.h>
@@ -8,8 +9,6 @@
 #include "freertos/task.h"
 
 #define STEP_RESOLUTION_HZ 1000000
-#define STEP_HIGH_US 10
-#define STEP_MAX_DURATION_US 32767
 #define DIR_SETUP_MS 10
 
 struct stepper_executor {
@@ -150,6 +149,7 @@ esp_err_t stepper_executor_enable(stepper_executor_t *axis, bool enable)
     if (!axis) {
         return ESP_ERR_INVALID_ARG;
     }
+    if (enable && atomic_load(&axis->state) == STEPPER_EXECUTOR_FAULT) return ESP_ERR_INVALID_STATE;
     return gpio_set_level(axis->en_gpio, enable ? 0 : 1);
 }
 
@@ -164,11 +164,9 @@ esp_err_t stepper_executor_start(stepper_executor_t *axis, int dir_level,
     if (state != STEPPER_EXECUTOR_READY && state != STEPPER_EXECUTOR_STOPPED) {
         return ESP_ERR_INVALID_STATE;
     }
+    const esp_err_t profile_err = stepper_executor_validate_profile(period_us, pulse_count);
+    if (profile_err != ESP_OK) return profile_err;
     for (size_t i = 0; i < pulse_count; ++i) {
-        if (period_us[i] <= STEP_HIGH_US ||
-            period_us[i] - STEP_HIGH_US > STEP_MAX_DURATION_US) {
-            return ESP_ERR_INVALID_ARG;
-        }
         axis->symbols[i] = (rmt_symbol_word_t) {
             .level0 = 1,
             .duration0 = STEP_HIGH_US,
@@ -217,8 +215,8 @@ esp_err_t stepper_executor_wait(stepper_executor_t *axis, TickType_t timeout_tic
         return ESP_ERR_INVALID_ARG;
     }
     const int state = atomic_load(&axis->state);
-    if (state != STEPPER_EXECUTOR_RUNNING && state != STEPPER_EXECUTOR_DONE &&
-        state != STEPPER_EXECUTOR_FAULT) {
+    if (state == STEPPER_EXECUTOR_FAULT) return ESP_ERR_INVALID_STATE;
+    if (state != STEPPER_EXECUTOR_RUNNING && state != STEPPER_EXECUTOR_DONE) {
         return ESP_ERR_INVALID_STATE;
     }
     if (xSemaphoreTake(axis->done, timeout_ticks) != pdTRUE) {
@@ -236,6 +234,7 @@ esp_err_t stepper_executor_stop(stepper_executor_t *axis)
     if (!axis) {
         return ESP_ERR_INVALID_ARG;
     }
+    const bool fault_latched = atomic_load(&axis->state) == STEPPER_EXECUTOR_FAULT;
     atomic_store(&axis->state, STEPPER_EXECUTOR_STOPPING);
     if (axis->channel_enabled) {
         // Only one transaction can exist, so disable cannot leave a queued successor.
@@ -268,10 +267,26 @@ esp_err_t stepper_executor_stop(stepper_executor_t *axis)
         atomic_store(&axis->state, STEPPER_EXECUTOR_FAULT);
         gpio_set_level(axis->en_gpio, 1);
     } else {
-        atomic_store(&axis->state, STEPPER_EXECUTOR_STOPPED);
+        atomic_store(&axis->state, fault_latched ? STEPPER_EXECUTOR_FAULT : STEPPER_EXECUTOR_STOPPED);
     }
     // A successful motion stop leaves EN unchanged for holding torque.
     return err;
+}
+
+esp_err_t stepper_executor_fault_cleanup(stepper_executor_t *axis)
+{
+    if (!axis) return ESP_ERR_INVALID_ARG;
+    // EN is a dedicated GPIO output, never owned by RMT. Disable power output FIRST.
+    const esp_err_t isolated = gpio_set_level(axis->en_gpio, 1);
+    // Attempt RMT disable and STEP GPIO reclamation without treating them as the safety barrier.
+    stepper_executor_stop(axis);
+    // Even if RMT disable failed, attempt to disconnect its GPIO matrix output.
+    gpio_set_level(axis->step_gpio, 0);
+    if (gpio_set_direction(axis->step_gpio, GPIO_MODE_OUTPUT) == ESP_OK) {
+        axis->step_gpio_reclaimed = true;
+    }
+    atomic_store(&axis->state, STEPPER_EXECUTOR_FAULT);
+    return isolated;
 }
 
 stepper_executor_state_t stepper_executor_state(const stepper_executor_t *axis)
