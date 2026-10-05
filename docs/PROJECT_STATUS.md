@@ -1,14 +1,29 @@
 # Character Dock 项目状态
 
-更新时间：2026-10-05
+更新时间：2026-10-06
 
-## 当前正式 checkpoint：Firmware Protocol V0.2
+## 当前 checkpoint：Desktop Protocol V0.2
+
+- Protocol V0.1/V0.2：**FROZEN**。Firmware V0.2：**IMPLEMENTED + planned yaw lifecycle HW PASS**（checkpoint `225eb43`）。下方旧阶段状态属于历史记录，以本节最新状态为准。
+- Desktop V0.2：**SOFTWARE PASS；CORE YAW HARDWARE E2E PASS**。最终限定 review NO BLOCKER；57/57 Node tests、typecheck、build、diff-check PASS。本轮只同步文档、复跑软件验证并收口 checkpoint，不新增功能或硬件动作。
+- main 独占串口；只有明确 Pong `protocol_version="0.2"` 才启用 look。motion ACK 仅 accepted，按原 `(seq, motion_id)` 匹配 `motion_result` 才结束原 look；普通 ESP 日志不是 completion event。
+- 仅保留 3 秒接受响应 timeout；ACK 后没有 Desktop terminal timeout（已移除 30 秒 timeout）。执行 watchdog 由固件负责；接受后断线则结果/位置 UNKNOWN。capability、disconnect、Stop 并发等已有生产逻辑软件测试。
+- 核心 yaw 真机链路：Desktop UI → preload → Electron main / Action Engine / SerialConsole → serialport → Protocol V0.2 → ESP32-S3 → TMC2209 → yaw motor。最终结论依据用户现场确认及真实协议日志。
+- COM7 连接与 Ping 通过：Pong seq=2，device=`character_dock`，fw_version=`0.1.0`，protocol_version=`0.2`。Look Left（45° / 18 deg/s）与 Look Center（0° / 18 deg/s）均正常 ACK → completed、position_valid=true；实体平顺约 0° → +45° → session 0°。
+- **ACK != completion 已真机证明**：用户明确看到 ACK 后电机仍在运动，UI 为 accepted/executing，直到真实 motion_result 后才 completed。
+- **terminal 可作为下一动作 barrier**：用户确认在 completed 后立即手动点击 Look Center，第二动作马上开始、无 busy，实体正常回 0°；不依赖 sleep 或 ESP transaction-complete 日志。此验收来自用户手动操作，Agent 较早存在工具间隔的尝试不作为立即发送证据。
+- active Stop 通过：原 motion seq=12、motion_id=`desktop_yaw_45`、45° / 18 deg/s，先收到 motion ACK；Stop 使用独立 seq=13 并收到 Stop ACK。Stop ACK 仅表示请求 accepted，不结束原 look、不提供位置可信度；原 motion 随后收到 `{"type":"motion_result","seq":12,"motion_id":"desktop_yaw_45","outcome":"stopped","position_valid":false}`。用户确认实体运动中提前停止，无异常撞击/抖动/异响；Desktop 显示 position UNKNOWN，并阻止其它绝对 Look 按钮。
+- yaw 仍为 **open-loop session estimate**，没有 encoder/homing，不代表精确绝对角度闭环；本次 Stop 后 position_valid=false 是预期行为。reconnect/Ping 不自动恢复 uncertainty 已由软件测试验证，本轮没有额外单独执行该项硬件验收。
+- 未做真实 execution_timeout 注入或 device_fault / RMT / GPIO / EN / TMC 故障注入；未验证 pitch/roll，未实现 Action Engine Phase 2。软件注入证据不等同于真实故障验收。
+- 下一主任务仅为 **AS5600 到货后的 yaw encoder standalone bring-up**；若尚未到货则停在 checkpoint，不提前实现 encoder driver。
+
+## Firmware Protocol V0.2 checkpoint（2026-10-05）
 
 - Protocol V0.2 specification：**FROZEN**；V0.1/V0.2 协议文件均未修改。
 - Firmware V0.2 implementation：**IMPLEMENTED**。
 - Firmware V0.2 software validation：**PASS**；85/85 host tests、ESP-IDF v5.5.5 build/size、diff-check 通过，image 252,625 bytes，app partition 约 76% free。最终只读 code review：**NO BLOCKER**。本轮提交前再次执行全部软件回归，结果以本次报告/Git checkpoint 为准。
 - Firmware V0.2 hardware validation：**PASS within planned yaw lifecycle scope**。真机结果来自用户报告，不是本次 Agent 操作硬件；下方旧阶段未实现/未验证的说明为历史 checkpoint，不覆盖本节最新状态。
-- Desktop V0.2 implementation：**NOT IMPLEMENTED**；下一主任务为 Implement Protocol V0.2 in desktop client，本轮不修改 app。
+- 在该 Firmware checkpoint 时 Desktop V0.2 尚未实现；现已完成，最新软件与核心 yaw E2E 状态见上节。
 - 安全启动通过：ESP32-S3、16MB flash、正常 boot、EN HIGH、无自动运动、无 panic/assert/WDT/reboot loop；Ping 的 pong 包含 `protocol_version:"0.2"`。
 - 正常 motion：ACK -> 实体约 +45° -> 唯一 `motion_result completed`、`position_valid=true`；随后请求 0°正常 ACK/completed，实体平滑回到人工 session zero。
 - active motion 中 Stop：Stop ACK 后实体提前停止；原 motion 唯一 `stopped`、`position_valid=false`。之后 absolute motion 明确返回 `position_unknown`，电机不动。
@@ -31,13 +46,13 @@
 - 已知 B1 经代码修复和软件回归通过；下一步仅进行最终 code review，随后按用户授权独立进行 V0.2 hardware validation。本次未 flash、未操作硬件、未 commit/push。
 - V0.2 真机验证未执行。历史 V0.1 yaw/Action Engine 真机结果不能替代 V0.2 验收；位置仍为 open-loop session estimate。灾难级 EN 控制路径失效、TX 失败/断线交付限制，以及多轴/负载/长期可靠性仍不属于本次软件验证结论。
 
-## Protocol V0.2（规范 FROZEN；固件工作区已实现，桌面端未实现）
+## Protocol V0.2（规范 FROZEN；固件与桌面端已实现）
 
 - `docs/PROTOCOL_V0.2.md` 已冻结为正式 wire contract；`docs/PROTOCOL_V0.2_DRAFT.md` 已移除。`docs/PROTOCOL_V0.1.md` 完全未修改，仍保持冻结。
 - 冻结内容包括 accepted-only ACK、带原 motion `seq` / `motion_id` 的唯一 `motion_result`、终态发送须晚于位置提交和 cleanup、Stop/complete 唯一终态规则、idle stop no-op、`position_valid`、四种请求拒绝码、两种 `failure_code`、整体执行 watchdog 要求及断线后的 outcome/position UNKNOWN 规则。
-- **Firmware V0.2 implementation: IMPLEMENTED。Software validation: PASS。Hardware validation: PASS within planned yaw lifecycle scope。Desktop V0.2 implementation: NOT IMPLEMENTED。** 当前已包含 V0.2 拒绝响应、motion_result、watchdog、runtime TX serialization 和 B1 原子裁决；用户已报告刷入设备并完成限定范围验收。Action Engine 尚不能依赖 V0.2 终态自动串行动作。
+- **Firmware V0.2: IMPLEMENTED + planned yaw lifecycle HW PASS。Desktop V0.2: SOFTWARE PASS + CORE YAW HARDWARE E2E PASS。** 固件已包含拒绝响应、motion_result、watchdog、runtime TX serialization 和 B1 原子裁决；Desktop Action Engine 已依赖匹配终态结束 look，允许 terminal 后手动下一动作，无 queue 或自动动作。
 
-## Action Engine Phase 1（针对性 yaw 真机端到端验证通过）
+## 历史 Action Engine Phase 1 / V0.1（针对性 yaw 真机端到端验证通过）
 
 - Action Engine Phase 1 的 `look_left`、`look_center`、`stop` 已通过针对性单轴 yaw 真机端到端验证。真实链路为 Renderer → preload → Electron main → Action Engine → SerialConsole → Protocol V0.1 → ESP32-S3 → motion_controller → TMC2209 → yaw 电机，串口 COM7，设备 `character_dock`，固件版本 `0.1.0`。
 - Look Left 真机结果：下发 `motion_id=desktop_yaw_45`、`target_deg=45`、`speed_dps=18`；固件 generation=9，target/delta=400/+400，requested=160 pps，实体电机平稳转动约 +45°，正常完成后日志 session position=400 steps。该日志没有被客户端解释为正式 completion event。

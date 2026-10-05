@@ -1,19 +1,29 @@
 # Character Dock 已定决策
 
-更新时间：2026-10-05
+更新时间：2026-10-06
 
 本文档记录已经定死的重要决定。后续 Agent 不要随意推翻；如确实需要改变，必须先向用户说明影响并获得明确确认。
 
-## Firmware V0.2 正式 checkpoint 与验收边界（2026-10-05）
+## Desktop V0.2 checkpoint 与验收边界（2026-10-06）
 
-- Protocol V0.1/V0.2 均 FROZEN，本轮未修改 wire contract；Firmware V0.2 已实现，Desktop V0.2 尚未实现。后文旧阶段未实现/未冻结的状态说明属于历史记录，当前 wire 约束以冻结协议为准。
+- Desktop Protocol V0.2 software implementation PASS：57/57 tests、typecheck/build/diff-check PASS，最终限定 review NO BLOCKER。main 独占串口；preload 保持最小 typed API，renderer 不访问 Node/serial 或任意 IPC channel。
+- 明确 Pong protocol_version="0.2" 才启用 look；原 motion 的 seq + motion_id 匹配 ACK 和唯一 motion_result。ACK 仅 accepted，look Promise 等真实 terminal 才返回；设备日志和固定 timer 不作为 completion。只保留 3 秒接受响应 timeout；ACK 后无 Desktop terminal timeout（无 30 秒 timeout），执行 watchdog 归固件。
+- 一个 motion lifecycle 与一个即时 Ping/Stop 请求槽分开，Stop 不被 look pending 卡住。Stop ACK 只返回 accepted，不结束原 look、不直接设置 position UNKNOWN；原 terminal 的 position_valid 决定唯一 SerialConsole.positionUncertain。断线后未知，reconnect/Ping 不自动恢复位置可信度。
+- 用户现场确认及真实日志证明核心 yaw E2E PASS：COM7 / protocol_version=0.2；18 deg/s 的约 0° → +45° → session 0°；ACK 后 UI accepted/executing，真实 motion_result 后才 completed。用户在 completed 后立即点击下一动作，无 busy、实体正常；terminal 是下一动作 barrier，不等 sleep 或 ESP transaction-complete 日志。Agent 较早的工具间隔尝试不作为该边界证据。
+- active Stop 真机证据：motion seq=12 / desktop_yaw_45，Stop seq=13 独立 ACK；原 motion_result 使用 seq=12 + desktop_yaw_45、outcome=stopped、position_valid=false。用户确认实体运动中提前停止且无异常；Desktop 显示 UNKNOWN，UI 阻止继续绝对 Look。
+- 验收仅限当前 yaw lifecycle；仍是 open-loop session estimate，无 encoder/homing。reconnect/Ping 保留 uncertainty 仅有本轮软件证据，未额外单独硬件复验；没有真实 execution_timeout 或 device_fault / RMT / GPIO / EN / TMC 故障注入，未验证 pitch/roll、未实现 Action Engine Phase 2。
+- Protocol V0.1/V0.2 保持 FROZEN；下一阶段仅为 AS5600 到货后的 yaw encoder standalone bring-up，未到货停在 checkpoint，不提前写 driver。下方旧阶段状态为历史记录。
+
+## Firmware V0.2 checkpoint 与验收边界（2026-10-05）
+
+- Protocol V0.1/V0.2 均 FROZEN，该 Firmware checkpoint 未修改 wire contract；Firmware V0.2 已实现。当时 Desktop V0.2 尚未实现，当前状态见上节。后文旧阶段状态属于历史记录，当前 wire 约束以冻结协议为准。
 - 已实现工程决定：Stop bind 与 timeout CLEANUP/cause commit 在同一 controller s_lock 内原子裁决；generation 不复用；ACK 只表示 accepted，executor 在完整 ACK transport acceptance 后运行；终态在必要 cleanup、位置提交和 active release 后由局部快照发送，TX 失败不重放。
 - runtime log/protocol 共用 transport mutex 与 UART driver TX；整数 STEP profile 使用单一事实源，HIGH 保持 10 us。正常成功 Stop 保持 EN；fault cleanup 优先 EN HIGH isolation 并锁存 fault。这些是当前执行策略，不表示 EN 产品级 hold/release 策略已最终冻结。
 - 软件证据：85/85 host tests、ESP-IDF v5.5.5 build/size、diff-check PASS；image 252,625 bytes、app partition 约 76% free；最终 code review NO BLOCKER。
 - 用户报告的真机证据限定为 ESP32-S3 + TMC2209 + yaw motor 的 planned normal/lifecycle scope：安全启动、0.2 pong、正常约 +45°及回 session zero、Stop ACK/唯一 stopped、UNKNOWN 拒绝、busy 拒绝且不影响原动作、completed 后零延时下一 motion、不可表示低速拒绝、idle Stop no-op 与后续正常 motion。
 - 未进行真实 watchdog 卡死、RMT/GPIO/电气、EN 断线/短路或 TMC2209 本体故障注入，也没有 fault isolation 物理反馈确认；不能将 host fault injection 等同于 all fault paths hardware validated。
 - 当前 yaw 是无 encoder/homing 的 open-loop session estimate；重启重建临时零点，Stop 后 UNKNOWN。COM7 打开可能触发 reset；startup log sink 切换附近偶见乱码/拼接，已测 runtime JSON 完整，作为非 blocker 的 known observation 保留。
-- 下一主任务为 Desktop Protocol V0.2 implementation；本轮仅收尾 checkpoint，不开发桌面功能、不新增硬件测试。
+- 该 checkpoint 的下一主任务为 Desktop Protocol V0.2 implementation，现已完成；当前下一主任务见上节。
 
 ## 开发环境
 
@@ -32,7 +42,7 @@
 - Desktop Device Console V0.1 使用 `serialport` 13.0.0，串口仅由 main 内的 `SerialConsole` 管理，固定 115200 / 8N1 / 无流控。端口枚举后人工选择，不按 USB 信息认定设备身份。
 - preload 仅暴露端口枚举、状态快照、连接、断开、Ping、受限 typed `performAction()` 和状态/日志订阅；订阅返回取消函数，不暴露 channel、ipcRenderer、原始 motion 目标或任意发送能力。
 - 2026-10-03 桌面端 yaw motion/stop 已由用户报告通过真实端到端验证：COM7 Ping/Pong 后，seq=2 `desktop_yaw_45`（45°，18 deg/s）及 seq=3 `desktop_yaw_zero`（0°，18 deg/s）均收到对应 motion ack，实体电机约 +45°后反向回到人工参考零位附近；独立干净重启后运动中 Stop 使实体电机提前停止并收到 stop ack，客户端显示 position UNKNOWN 提示，之后未继续测试 absolute motion。该结果是 open-loop session position，不是精确绝对角度闭环。
-- 客户端当前只允许手动 Look Left/Look Center（分别映射 yaw +45°/0°，固定 18 deg/s），motion_id 为 desktop_yaw_45/desktop_yaw_zero。Ping/motion/stop 共用从 1 递增的 seq（不超过 2147483647）及单个待响应槽；motion ack 匹配 seq/type/request_type/motion_id，stop ack 匹配 seq/type/request_type。ack 只表示接受，设备日志（包括 transaction complete）不作为完成事件；V0.1 没有 completion event。3 秒超时保留连接；Stop 后位置不可确认提示跨 Ping/重连保留，客户端不能确认 session zero。不自动发送、不排队、不自动重连。
+- 历史 V0.1 客户端仅允许手动 Look Left/Look Center（分别映射 yaw +45°/0°，固定 18 deg/s），motion_id 为 desktop_yaw_45/desktop_yaw_zero。Ping/motion/stop 共用从 1 递增的 seq（不超过 2147483647）及单个待响应槽；motion ack 匹配 seq/type/request_type/motion_id，stop ack 匹配 seq/type/request_type。ack 只表示接受，设备日志（包括 transaction complete）不作为完成事件；V0.1 没有 completion event。3 秒超时保留连接；Stop 后位置不可确认提示跨 Ping/重连保留，客户端不能确认 session zero。不自动发送、不排队、不自动重连。当前 V0.2 生命周期见上节。
 - 接收采用 UTF-8 StringDecoder + NDJSON buffer，普通非 JSON 行作为设备日志；接收行超过 16 KiB 丢弃到下一换行，协议 pong 仍遵守 512-byte JSON 正文限制。renderer 显示最近 300 条日志。
 
 ## Action Engine Phase 1（2026-10-03）
@@ -63,7 +73,7 @@
 
 ## 通信协议
 
-- `docs/PROTOCOL_V0.2.md` 的 wire specification 状态为 **FROZEN**。V0.2 保留 V0.1 请求形状及 accepted-only ACK；用原 motion 的 `seq` + `motion_id` 关联专用 `motion_result`，保留 `position_valid`；新增 `busy`、`position_unknown`、`unrepresentable_motion`、`device_fault` 请求拒绝；V0.2 pong 增加 `protocol_version:"0.2"`，无需复杂协商；内部 generation 不上 wire。终态须晚于 executor 终止、位置提交、cleanup 及旧事务释放；持续可用的 transport/session 内每个 accepted motion 恰好一个终态，整体执行 watchdog 是实现要求。`failed` 必带 `failure_code`：`execution_timeout` 或 `device_fault`。**固件实现 NOT IMPLEMENTED；桌面端实现 NOT IMPLEMENTED；V0.2 真机验证 NOT PERFORMED。**`docs/PROTOCOL_V0.1.md` 及其 wire semantics 仍保持冻结不变。
+- `docs/PROTOCOL_V0.2.md` 的 wire specification 状态为 **FROZEN**。V0.2 保留 V0.1 请求形状及 accepted-only ACK；用原 motion 的 `seq` + `motion_id` 关联专用 `motion_result`，保留 `position_valid`；新增 `busy`、`position_unknown`、`unrepresentable_motion`、`device_fault` 请求拒绝；V0.2 pong 增加 `protocol_version:"0.2"`，无需复杂协商；内部 generation 不上 wire。终态须晚于 executor 终止、位置提交、cleanup 及旧事务释放；持续可用的 transport/session 内每个 accepted motion 恰好一个终态，整体执行 watchdog 是实现要求。`failed` 必带 `failure_code`：`execution_timeout` 或 `device_fault`。**Firmware IMPLEMENTED + planned yaw lifecycle HW PASS；Desktop SOFTWARE PASS + core yaw hardware E2E PASS。**`docs/PROTOCOL_V0.1.md` 及其 wire semantics 仍保持冻结不变。
 
 - 对外字段统一使用 `snake_case`。
 - 保留字段：

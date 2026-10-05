@@ -11,11 +11,11 @@ function fakeDevice(positionUncertain = false) {
     getState: () => ({ positionUncertain }),
     sendMotion: async (targetDeg, speedDps) => {
       calls.push(['motion', targetDeg, speedDps])
-      return { type: 'ack', seq: 7, request_type: 'motion', motion_id: 'test' }
+      return { outcome: 'completed', seq: 7, motionId: 'test', positionValid: true }
     },
     sendStop: async () => {
       calls.push(['stop'])
-      return { type: 'ack', seq: 8, request_type: 'stop' }
+      return { outcome: 'accepted', seq: 8, requestType: 'stop' }
     },
   }
 }
@@ -26,30 +26,33 @@ test('look_left and look_center use the existing bounded motion API', async () =
   const left = await engine.perform({ type: 'look_left' })
   const center = await engine.perform({ type: 'look_center' })
   assert.deepEqual(device.calls, [['motion', 45, 18], ['motion', 0, 18]])
-  assert.equal(left.type, 'ack')
-  assert.equal(center.type, 'ack')
-  assert.equal('completed' in left, false)
+  assert.equal(left.outcome, 'completed')
+  assert.equal(center.outcome, 'completed')
 })
 
 test('stop uses the existing stop API and returns only its acceptance ack', async () => {
   const device = fakeDevice(true)
   const result = await new ActionEngine(device).perform({ type: 'stop' })
   assert.deepEqual(device.calls, [['stop']])
-  assert.deepEqual(result, { type: 'ack', seq: 8, request_type: 'stop' })
+  assert.deepEqual(result, { outcome: 'accepted', seq: 8, requestType: 'stop' })
 })
 
 test('unknown position blocks both absolute actions without calling the device', async () => {
   const device = fakeDevice(true)
   const engine = new ActionEngine(device)
-  await assert.rejects(engine.perform({ type: 'look_left' }), /位置已不可确认/)
-  await assert.rejects(engine.perform({ type: 'look_center' }), /位置已不可确认/)
+  for (const type of ['look_left', 'look_center']) {
+    const result = await engine.perform({ type })
+    assert.equal(result.outcome, 'rejected')
+    assert.equal(result.errorCode, 'position_unknown')
+  }
   assert.deepEqual(device.calls, [])
 })
 
 test('pending request rejection is propagated without a second request or queue', async () => {
   const device = fakeDevice()
-  device.sendMotion = async () => { throw new Error('已有请求正在等待响应') }
-  await assert.rejects(new ActionEngine(device).perform({ type: 'look_left' }), /已有请求/)
+  const rejection = { outcome: 'rejected', seq: null, errorCode: 'client_busy', message: '已有请求正在等待响应' }
+  device.sendMotion = async () => rejection
+  assert.deepEqual(await new ActionEngine(device).perform({ type: 'look_left' }), rejection)
   assert.deepEqual(device.calls, [])
 })
 

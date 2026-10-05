@@ -1,8 +1,10 @@
 # Character Dock 下一步任务
 
-更新时间：2026-10-05
+更新时间：2026-10-06
 
-当前主任务：**Implement Protocol V0.2 in desktop client**。固件 V0.2 已实现，85/85 软件回归及计划内 yaw normal/lifecycle 真机验收通过；最终 review NO BLOCKER。历史完成项中的旧实现状态不代表当前 checkpoint。本轮仅整理文档/commit/push，不开始 desktop implementation。
+当前 Desktop Protocol V0.2 implementation / core yaw E2E：**DONE**。57/57 tests、typecheck、build、diff-check PASS，最终限定 review NO BLOCKER；用户确认核心 yaw lifecycle 真机 E2E PASS。历史完成项中的旧状态不代表当前 checkpoint。
+
+下一主任务：**AS5600 到货后的 yaw encoder standalone bring-up**。若硬件尚未到货，则停在当前 checkpoint，不提前写 encoder driver。本轮仅收口 Desktop checkpoint，不开始 AS5600 实现。
 
 状态标记只使用：
 
@@ -43,7 +45,7 @@
 | DONE | Desktop Device Console V0.1 | 枚举 → Connect → Ping/Pong → Disconnect 已实现；typecheck/build 通过，Electron Console 日志记录 COM7 的真实 seq=1 ping/pong；断开后恢复未连接；客户端只发送 ping |
 | DONE | 当前 yaw motion + B1/B2 输入校验 + 真机结果 checkpoint | yaw-only Protocol V0.1 至真实单轴电机：USB-only 安全启动、COM7 Ping/Pong、18 deg/s 下 0°→约+45°→0°、运动中 stop；15 项 host 输入校验测试和 build/size/diff-check 通过。角度为人工参考线的开环近似 |
 | DONE | 修复已知 stop/new-motion transaction ownership race | generation 绑定 stop 与 cleanup；29 项 host tests、build/size 通过，并完成针对性 yaw 真机 stop/busy/completion-next-generation 边界验证；不代表所有并发时序均已形式化证明 |
-| DONE | 冻结 Character Dock Protocol V0.2 wire specification | `docs/PROTOCOL_V0.2.md` 为正式冻结依据；V0.1 不变。固件、桌面端实现及真机验证仍未完成 |
+| DONE | 冻结 Character Dock Protocol V0.2 wire specification | `docs/PROTOCOL_V0.2.md` 为正式冻结依据；V0.1 不变。冻结时未实现的状态为历史记录，当前验收见下方 checkpoint |
 | DONE | 桌面端受限 yaw motion/stop 真机端到端验证 | COM7；Ping/Pong；18 deg/s 下客户端 Yaw +45°（seq=2）后 Yaw 0°（seq=3）实体电机平稳往返；独立重启后运动中 Stop 使实体电机提前停止，stop ack 与 position UNKNOWN UI 提示正确；open-loop 人工参考位置，不代表精确绝对角度闭环 |
 | DONE | Action Engine Phase 1 软件实现与验证 | `look_left`→yaw +45°/18 deg/s、`look_center`→yaw 0°/18 deg/s、`stop`→现有 stop；6 项 Node 测试、typecheck、build 通过；ACK 仅 accepted，无完成事件、队列或自动动作 |
 | DONE | Action Engine Phase 1 针对性单轴 yaw 真机验收 | COM7；Look Left generation=9 转约 +45°，Look Center generation=10 返回 session zero；generation=11 运动中 Stop 提前停止，ACK 正常，STEP LOW、EN unchanged、position UNKNOWN；UI 禁用绝对动作。open-loop 人工 session zero，不是编码器闭环或精确角度验证 |
@@ -64,7 +66,11 @@
 | DONE | Firmware V0.2 实现及 B1 Stop/timeout 修复的软件验证 | 同一 controller 锁内裁决 Stop bind / timeout CLEANUP claim；全部 85/85 host tests、build、size 通过，纳入本次正式 checkpoint |
 | DONE | B1 修复后的最终刷机前 code review | NO BLOCKER；ownership、唯一终态、ACK、normal Stop EN unchanged 与 lock-order 已审查，协议未修改 |
 | DONE | V0.2 planned yaw normal/lifecycle hardware validation | 用户报告安全 boot、0.2 pong、motion completed/回零、Stop/stopped、position_unknown、busy、终态后立即下一 motion、unrepresentable_motion、idle Stop 及后续 motion 均通过；非真实 fault injection 验收 |
-| TODO | Implement Protocol V0.2 in desktop client | capability protocol_version=0.2、motion_result parsing、accepted/completed 分离、四种拒绝码与 terminal-driven Action Engine；本轮不开始实现 |
+| DONE | Desktop Protocol V0.2 implementation | capability protocol_version=0.2、motion_result parsing、accepted/completed 分离、四种拒绝码、terminal-driven Action Engine、独立 Stop 并发；57/57 tests、typecheck/build/diff-check PASS；无 30 秒 terminal timeout |
+| DONE | Desktop Protocol V0.2 core yaw hardware E2E | 用户确认 COM7 / 0.2 Pong、约 +45°及回 session 0°、ACK != completion、terminal 后立即下一动作无 busy；原 motion seq=12 / desktop_yaw_45、Stop seq=13 独立 ACK，原 motion stopped / position_valid=false；实体提前停止，Desktop UNKNOWN，UI 阻止绝对 Look |
+| TODO | AS5600 到货后的 yaw encoder standalone bring-up | 到货后再进入独立 bring-up；未到货则保持 checkpoint，不提前写 driver |
+
+验收边界：yaw 仍是无 encoder/homing 的 open-loop session estimate。reconnect/Ping 保留 uncertainty 已由软件测试验证，本轮未再单独硬件复验；未做真实 execution_timeout 或 device_fault / RMT / GPIO / EN / TMC 故障注入；pitch/roll 未验证，Action Engine Phase 2 未实现。
 
 ## 暂不开始的任务
 
