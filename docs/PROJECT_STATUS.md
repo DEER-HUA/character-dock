@@ -1,8 +1,20 @@
 # Character Dock 项目状态
 
-更新时间：2026-10-06
+更新时间：2026-10-07
 
-## 当前 checkpoint：Desktop Protocol V0.2
+## 当前 checkpoint：AS5600 yaw encoder standalone bring-up
+
+- AS5600 standalone bring-up：**PASS**。临时诊断工程使用 ESP-IDF v5.5.5 新 I2C master API，GPIO8/9、100 kHz，只读探测/采样地址 0x36；正式固件未集成 AS5600。
+- 当前临时接线：VCC→3.3V、GND→GND、SDA→GPIO8、SCL→GPIO9、DIR→GND、OUT/GPO→NC。GPIO8/9 已审计，与正式固件当前用途不冲突。I2C probe 成功。
+- 静止样本：STATUS=0x67（MD=1、ML=0、MH=0），RAW 3884–3885（341.37–341.46°），AGC=68，MAGNITUDE=2139–2141；RAW 峰峰变化约 1 count。手动转轴时 RAW 连续随方向变化，未观察到随机跳变或 I2C error。
+- **硬件 4095/0 wrap-around 未验证**。曾尝试手动确认边界，但没有可靠捕获跨界证据；状态不是 FAIL。
+- Encoder/motor correspondence：**PASS（当前临时安装与测试条件）**。24V 实测约 24V；无人触碰机构；positive yaw 使用 DIR LOW，软件输出 400 pulses、160 pps（理论约 45°）。AS5600：BEFORE STATUS=0x67、RAW=3597、316.14°、AGC=64、MAGNITUDE=2108；AFTER STATUS=0x67、RAW=3099、272.37°、AGC=64、MAGNITUDE=2122；signed delta=-498 counts、-43.77°。用户目视确认电机自行逆时针约 45°、运行正常、全程未触碰。当前方向关系：positive yaw / DIR LOW → AS5600 RAW decreases；负号是坐标方向差异，不要求改变 motor DIR 或 AS5600 DIR。
+- 安装和角度限制：约 4 mm 磁铁当前以手工方式用热熔胶固定，非最终定位结构；轴、磁铁、芯片的同轴度、倾斜和气隙可能有误差。一次理论 45° 测得 43.77°，差约 1.23°，尚无依据归因于芯片精度或任一单独误差源。未做精确角度校准、重复性统计、全圈线性测试、偏心/倾斜误差建模或软件校准；正式结构需用刚性磁铁座和 PCB/结构定位轴心、磁铁中心及芯片中心。
+- AS5600 尚未集成正式 firmware：无 encoder closed-loop、无 homing、无 pitch/roll encoder；未改变 Protocol V0.2。Stop 后 `position_valid` 继续遵循现有 open-loop 行为，不因 standalone 编码器测试而宣称位置已知。
+- 测试后已在 24V OFF 下恢复正式固件：ESP-IDF v5.5.5 build/COM7 flash PASS，启动识别 16MB Flash，Ping 返回 `protocol_version:"0.2"`。当前板上是正式 Character Dock firmware；本次恢复后没有电机动作。
+- 下一主任务：在正式 firmware 中实现 **AS5600 read-only yaw observer**，先统一 encoder/yaw 坐标方向并验证正式固件运动时读取的稳定性和重复性；只读观察，不参与闭环或更改 V0.2 语义。
+
+## Desktop Protocol V0.2 checkpoint（历史状态）
 
 - Protocol V0.1/V0.2：**FROZEN**。Firmware V0.2：**IMPLEMENTED + planned yaw lifecycle HW PASS**（checkpoint `225eb43`）。下方旧阶段状态属于历史记录，以本节最新状态为准。
 - Desktop V0.2：**SOFTWARE PASS；CORE YAW HARDWARE E2E PASS**。最终限定 review NO BLOCKER；57/57 Node tests、typecheck、build、diff-check PASS。本轮只同步文档、复跑软件验证并收口 checkpoint，不新增功能或硬件动作。
@@ -15,7 +27,7 @@
 - active Stop 通过：原 motion seq=12、motion_id=`desktop_yaw_45`、45° / 18 deg/s，先收到 motion ACK；Stop 使用独立 seq=13 并收到 Stop ACK。Stop ACK 仅表示请求 accepted，不结束原 look、不提供位置可信度；原 motion 随后收到 `{"type":"motion_result","seq":12,"motion_id":"desktop_yaw_45","outcome":"stopped","position_valid":false}`。用户确认实体运动中提前停止，无异常撞击/抖动/异响；Desktop 显示 position UNKNOWN，并阻止其它绝对 Look 按钮。
 - yaw 仍为 **open-loop session estimate**，没有 encoder/homing，不代表精确绝对角度闭环；本次 Stop 后 position_valid=false 是预期行为。reconnect/Ping 不自动恢复 uncertainty 已由软件测试验证，本轮没有额外单独执行该项硬件验收。
 - 未做真实 execution_timeout 注入或 device_fault / RMT / GPIO / EN / TMC 故障注入；未验证 pitch/roll，未实现 Action Engine Phase 2。软件注入证据不等同于真实故障验收。
-- 下一主任务仅为 **AS5600 到货后的 yaw encoder standalone bring-up**；若尚未到货则停在 checkpoint，不提前实现 encoder driver。
+- 本节记录的 Desktop checkpoint 已完成；AS5600 standalone bring-up 的当前结果与边界见本页顶部。
 
 ## Firmware Protocol V0.2 checkpoint（2026-10-05）
 

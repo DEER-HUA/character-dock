@@ -1,8 +1,18 @@
 # Character Dock 已定决策
 
-更新时间：2026-10-06
+更新时间：2026-10-07
 
 本文档记录已经定死的重要决定。后续 Agent 不要随意推翻；如确实需要改变，必须先向用户说明影响并获得明确确认。
+
+## AS5600 yaw standalone 验证 checkpoint（2026-10-07）
+
+- standalone 接线记录：AS5600 VCC=3.3V、GND=ESP32 GND、SDA=GPIO8、SCL=GPIO9、DIR=GND、OUT/GPO=NC；GPIO8/9 已审计，与正式固件当前用途不冲突。yaw TMC 接口仍为 STEP=GPIO4、DIR=GPIO5、EN=GPIO6；UART0=GPIO43/44。
+- ESP-IDF v5.5.5 新 I2C master API，100 kHz，7-bit 地址 0x36 探测通过。静止 STATUS=0x67，MD=1/ML=0/MH=0；典型 RAW=3884–3885、AGC=68、MAGNITUDE=2139–2141，静止 RAW 峰峰波动约 1 count。手转读数连续随方向变化，无随机大跳或 I2C error。
+- 手动操作未能可靠完成 4095→0 边界捕获：**hardware wrap-around NOT VERIFIED**，不记为失败。
+- encoder/motor correspondence 在临时诊断固件与现有安装条件下通过：positive yaw=DIR LOW，400 microstep pulses、160 pps；BEFORE RAW=3597（316.14°）、STATUS=0x67、AGC=64、MAGNITUDE=2108；AFTER RAW=3099（272.37°）、STATUS=0x67、AGC=64、MAGNITUDE=2122；signed delta=-498 counts（-43.77°）。用户实测 VM-GND≈24V，并确认电机自行逆时针约45°、全程未触碰。方向映射为 DIR LOW / positive yaw 时 RAW 减小；符号不构成修改 motor DIR 或 AS5600 DIR 的理由。
+- 实测角差与理论 45°相差约 1.23°。目前磁铁约 4 mm，以临时手工方式热熔胶固定；同轴度、倾斜、气隙均可能影响读数。没有精确校准、重复性统计、全圈线性、误差建模或软件校准证据，不将差值归因于传感器精度或某一个误差源。正式结构应以刚性磁铁座与 PCB/机构定位轴心、磁铁中心、AS5600 芯片中心。
+- 下一阶段允许实现正式 firmware 的 AS5600 **read-only observer**。observer 先统一 yaw/encoder 坐标方向，只验证运动时读数稳定性和重复性；不参与闭环、不更改 target/Stop/`position_valid`，也不改变冻结的 Protocol V0.2。AS5600 的存在不表示 Stop 后位置已知。homing 与 pitch/roll encoder 仍未实现。
+- standalone 诊断后，正式 Character Dock firmware 已在 24V OFF 下重新 build/flash；COM7 启动识别 16MB Flash，`ping seq=1` 返回 `protocol_version:"0.2"`。板上恢复正式 firmware，未执行 motion/Stop。
 
 ## Desktop V0.2 checkpoint 与验收边界（2026-10-06）
 
