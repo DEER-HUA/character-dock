@@ -2,7 +2,25 @@
 
 更新时间：2026-10-07
 
-## 当前 checkpoint：AS5600 yaw observer V1
+## 当前 checkpoint：Yaw Startup Reference Semantics V1
+
+- checkpoint 基线 HEAD：`f93bc27`。Startup Reference V1 的实现、119/119 host 回归、ESP-IDF build 与 SR-1 真机验收均已完成；本次准备作为一个独立 checkpoint 提交。observer/Protocol 既有硬件记录仍只适用于各自原验收范围。
+- 软件验证：**119/119 host tests PASS**；ESP-IDF v5.5.5、esp32s3 的 `idf.py build` 输出 `Project build complete.`；bin `0x42ad0`（273,104 bytes），1 MiB app partition 约 74% 空闲；无新增第三方依赖。
+- boot 保持 EN HIGH / STEP LOW；controller reference 为 `UNREFERENCED`，`current_steps=0` 只是初值，`position_valid=false`，不自动励磁。首次接受的 yaw motion（含 target=0）经 ACK 后由 worker 使能 EN LOW，逐 tick 检查 Stop/deadline，等待 `YAW_ENABLE_SETTLE_MS=100` 后才在现有 `s_lock`/generation 内提交 reference、`current_steps=0`。100 ms 是 prototype validation value，未作产品标定，也未确认机械已稳定。
+- reference 与 transaction/busy 独立：`UNREFERENCED` / `REFERENCED` / `UNKNOWN_LOCKED` / `FAULT`。已有 fault latch 同时映射为 reference FAULT；UNKNOWN 不自动恢复，只有新 boot/session 初始化才重新 UNREFERENCED。
+- 首次 target=0：enable → settle → reference commit → 0 STEP → 唯一 completed / `position_valid=true`。首次 +45°：reference commit 后才授权 STEP、执行 400 pulses，正常完成提交 400 steps。目标相对于外部供电成立时励磁 settle 后的 open-loop logical zero，而非 boot 自由位置。REFERENCED 下 zero-delta 保留快速完成，不重复 settle；正常完成保持 EN LOW。
+- Startup Reference Hardware Gate **SR-1: PASS**。COM7 新 boot：版本字符串 `f93bc27`，ELF SHA 前缀 `8638c2637` 对应当前未提交构建；16MB Flash，EN HIGH / STEP LOW / UNREFERENCED。observer ready，RAW=3913、diagnostic yaw=0.00°，continuity=1，MD=1/ML=0/MH=0。
+- SR-1A 首次 target=0（seq=3001，`startup_ref_zero`）：ACK accepted，约 110 ms 后唯一 `completed`、`position_valid=true`；生产路径完成 EN LOW、prototype 100 ms settle、controller reference commit（current_steps=0），不调用 STEP executor start。没有示波器，0 STEP 是软件路径结论，不是电气边沿测量。completed 1 s 后稳定端点 A：RAW=3908、yaw=+0.44°、AGC=65、MAG≈2087–2088；相对 boot RAW modular delta=−5 counts，canonical shift=+0.439453°。用户听到轻微励磁声音；目视未确认微小轴位移。该偏移是 observer 观察到的励磁相关位移，不作为精度或故障归因。
+- SR-1B 同一 session 首次 +45°（seq=3002，`startup_ref_plus45`）：未重复 reference commit；controller delta=400、160 pps，唯一 `completed`、`position_valid=true`，current_steps=400，ACK→terminal 约 2.500 s。稳定端点 B：RAW=3403、yaw=+44.82°、AGC=65、MAG=2133。B−A 为 RAW modular delta=−505 counts、canonical delta=+44.384766°。该数值只记录本次 observer 端点差，不是产品精度或校准结果。
+- SR-1 现场：VM-GND 实测约24V；用户确认 +45°平顺、无异响、全程未触碰机构。无 I2C error、continuity 丢失、fault、重复 terminal、runtime JSON 破坏、panic、reset、assert 或 WDT。完成后先关闭24V再关闭串口。未执行 Stop、回零或额外动作。
+- Stop 三个边界：reference commit 前获胜，禁止 commit/STEP，原 motion stopped / false，reference UNKNOWN_LOCKED；commit 后、STEP 授权前获胜，0 STEP，stopped / true，保留 reference；STEP 授权后沿用保守 stopped / false、UNKNOWN_LOCKED。成功 Stop 不改变 EN。Stop ACK、原 motion 唯一终态、timeout ownership 均沿用冻结 V0.2；fault/timeout cleanup 仍先 EN HIGH isolation。
+- 全套 host 回归新增 13 项，使用真实 controller/transaction helper 和虚拟时钟，覆盖首次 0°/+45°、重复 zero-delta、Stop 边界、旧 generation、settle Stop/timeout 竞争、enable 失败、UNKNOWN 拒绝；现有 ACK 失败、Protocol、executor、observer 回归继续通过。软件 shim 不证明真实 GPIO/RMT 时序或 100 ms settle 的物理充分性。
+- observer **READ-ONLY / 未修改**：仍由 boot 首个健康 sample 建立 diagnostic reference；controller reference commit 不触发 observer re-anchor。observer 不参与 reference、target、Stop、`position_valid`。app 和冻结 Protocol V0.1/V0.2 文件、wire contract 均未修改。
+- 已知限制：无 VM sense，EN LOW + 100 ms 不证明 24V 存在；运行中 24V 掉电/恢复不可自动感知。`position_valid=true` 仅是连续供电且未检测到 open-loop 失效这一前提下的内部可用性，不是 AS5600/机械位置/无失步/绝对精度验证。settle 值、EN 产品级策略、真实故障隔离、多轴/负载/长期运行仍未验证；hardware wrap 仍 NOT VERIFIED。
+- 当前 Startup Reference V1 状态：**SOFTWARE PASS / PRE_HARDWARE_PASS / SR1_PASS**。SR-1 只通过首次0°及同 session +45°路径；reference 前后 Stop 的硬件时序没有在 SR-1 中验证。没有 VM sense，运行中24V掉电/恢复仍无法由当前 firmware 可靠检测；100 ms 仍是 prototype provisional 值。
+- 本 checkpoint 不改变 Protocol V0.1/V0.2、app、observer read-only boot reference 或 Stop wire semantics；不代表闭环、校准、homing、产品 settle 参数或 pitch/roll/多轴已经完成。
+
+## 已完成 checkpoint：AS5600 yaw observer V1（历史硬件验证）
 
 - AS5600 standalone bring-up：**PASS**。临时诊断工程使用 ESP-IDF v5.5.5 新 I2C master API，GPIO8/9、100 kHz，只读探测/采样地址 0x36。正式固件现已集成 AS5600 yaw observer V1；observer 仅采样和报告，不参与 motion 控制。
 - 当前临时接线：VCC→3.3V、GND→GND、SDA→GPIO8、SCL→GPIO9、DIR→GND、OUT/GPO→NC。GPIO8/9 已审计，与正式固件当前用途不冲突。I2C probe 成功。

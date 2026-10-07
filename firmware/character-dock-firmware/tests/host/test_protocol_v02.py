@@ -117,9 +117,47 @@ class ProtocolV02Tests(unittest.TestCase):
         self.assertEqual([(f["seq"], f["motion_id"]) for f in frames if f["type"] == "motion_result"], [(10, "A"), (11, "B")])
 
     def test_zero_step_ack_then_completed(self): self.terminal(self.case("zero"), "completed", True)
-    def test_stop_before_start_preserves_position(self): self.terminal(self.case("pending_stop"), "stopped", True)
+    def test_first_stop_before_reference_invalidates_position(self): self.terminal(self.case("pending_stop"), "stopped", False)
     def test_failed_ack_never_executes(self): self.assertEqual(self.case("ack_fail"), [])
     def test_start_fault_after_ack(self): self.terminal(self.case("start_fail"), "failed", False, "device_fault")
+
+    def test_first_zero_enables_settles_without_any_executor_start(self):
+        self.terminal(self.case("first_zero"), "completed", True)
+
+    def test_first_45_references_before_exact_400_pulses(self):
+        self.terminal(self.case("first_45"), "completed", True)
+
+    def test_referenced_zero_does_not_enable_or_settle_again(self):
+        frames = self.case("repeat_zero")
+        self.assertEqual([(f["seq"], f["outcome"], f["position_valid"]) for f in frames
+                          if f["type"] == "motion_result"], [(10, "completed", True), (11, "completed", True)])
+
+    def test_stop_during_settle_locks_unknown_and_rejects_zero_and_45(self):
+        frames = self.case("settle_stop")
+        self.terminal(frames, "stopped", False)
+        self.assertEqual([f["code"] for f in frames if f["type"] == "error"],
+                         ["position_unknown", "position_unknown"])
+
+    def test_stop_wins_reference_commit_gate(self):
+        self.terminal(self.case("reference_stop"), "stopped", False)
+
+    def test_stop_after_reference_before_step_authorization_preserves_reference(self):
+        self.terminal(self.case("referenced_stop"), "stopped", True)
+
+    def test_stop_after_step_authorization_remains_conservative(self):
+        self.terminal(self.case("authorized_stop"), "stopped", False)
+
+    def test_timeout_during_settle_cannot_commit_reference(self):
+        self.terminal(self.case("settle_timeout"), "failed", False, "execution_timeout")
+
+    def test_stop_wins_settle_timeout_claim(self):
+        self.terminal(self.case("settle_stop_timeout"), "stopped", False)
+
+    def test_settle_timeout_claim_wins_late_stop(self):
+        self.terminal(self.case("settle_timeout_before_stop"), "failed", False, "execution_timeout")
+
+    def test_enable_failure_prevents_reference_and_step(self):
+        self.terminal(self.case("enable_fail"), "failed", False, "device_fault")
     def test_stop_cleanup_failure_only_failed(self): self.terminal(self.case("cleanup_fail"), "failed", False, "device_fault")
     def test_watchdog_cleanup_failure_keeps_first_cause(self):
         self.terminal(self.case("timeout_cleanup_fail"), "failed", False, "execution_timeout")

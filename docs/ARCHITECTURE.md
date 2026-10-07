@@ -1,10 +1,10 @@
 # Character Dock 架构说明
 
-更新时间：2026-10-02
+更新时间：2026-10-07
 
 ## 总体目标
 
-Character Dock 是一个桌面软件与 ESP32-S3 硬件底座配合的桌宠系统。单轴 RMT executor 的正反运动、加减速、UART 并发及 stop/restart 已按用户报告通过真机验收。桌面端到 yaw 实体电机的最小端到端联调仍待开展。
+Character Dock 是一个桌面软件与 ESP32-S3 硬件底座配合的桌宠系统。起始稳定 HEAD `f93bc27` 包含已验收的 Desktop Protocol V0.2 yaw 链路及只读 observer V1。Startup Reference V1 已通过软件验证及限定硬件 Gate SR-1；SR-1只覆盖首次0°reference及同 session +45°动作。
 
 ## 三轴机械语义
 
@@ -22,7 +22,7 @@ Character Dock 是一个桌面软件与 ESP32-S3 硬件底座配合的桌宠系�
 - 串口按行收发
 - JSON 协议解析
 - `ping -> pong`
-- yaw-only `motion -> ack`、整数绝对 step target 和临时 session zero（已完成限定范围的真机验证）
+- yaw-only V0.2 `motion -> ack -> motion_result`、整数绝对 step target；lazy-arm reference 已通过 SR-1限定真机验证
 - 单轴 `stop -> ack` 与有限 restart 测试（已真机验证）
 - 单轴 RMT STEP 执行层正反运动、加减速，以及 RMT 运动期间 UART/Protocol ping-pong 并发（已真机验证）
 - AS5600 yaw read-only observer V1：独立低优先级采样任务，不参与 motion 控制；Gate A/B/C/D 已按限定条件真机验证
@@ -34,7 +34,7 @@ Character Dock 是一个桌面软件与 ESP32-S3 硬件底座配合的桌宠系�
 - Wi-Fi / BLE
 - OTA
 - AI
-- Electron 电机控制功能（当前桌面端仅 Device Console 串口/ping）
+- 完整桌宠动作系统（桌面端已有受限 Look Left / Look Center / Stop，不在本轮修改）
 
 ## 仓库目录
 
@@ -126,9 +126,17 @@ UART/NDJSON/protocol 只由 app_main 调用。protocol 完整验证 motion 后�
 
 位置：`components/motion_controller`
 
-当前状态：yaw-only session-zero vertical slice 已完成限定范围的真实硬件验证。
+当前状态：yaw-only vertical slice 已完成限定范围真实硬件验证；Startup Reference V1 已通过 119 项 host tests、ESP-IDF build 与 SR-1。
 
-启动 current_steps=0 是临时软件零点。绝对角度 round 成 step target，减 current_steps 得 delta，pps 来自 speed_dps。正常完成才提交 target；截断 stop 或执行故障后位置 unknown，禁止继续 absolute motion。无队列、无位置反馈，无法表示的极低速不 clamp。busy/unknown 等拒绝不发成功 ack，冻结协议如何返回拒绝仍待决，参见 DECISIONS。
+启动 EN HIGH / STEP LOW，reference UNREFERENCED、position_valid=false；current_steps=0 仅初值，不声明 boot 自由位置为受控零位。首次 accepted motion（包括 target=0）ACK 后由唯一 worker 执行 EN LOW 和逐 tick 可取消的 100 ms settle，再在 `s_lock` / generation 下 commit REFERENCED、current_steps=0。reference enum 与 PENDING/RUNNING/CLEANUP/IDLE transaction phase 独立；settle 时 transaction 为 RUNNING，但尚未授权 STEP。100 ms 是 prototype provisional 值，不是物理稳定判定。
+
+reference commit 后，0 pulse 请求直接唯一 completed；非零请求另经同一锁内 STEP authorization 才调用 executor。`round(target_deg * 3200 / 360)` 计算 absolute steps，delta 基于励磁后 logical zero 或后续 current_steps，pps 来自 speed_dps。正常完成后才提交 target，EN 保持 LOW；已 REFERENCED 的 zero-delta 不重复 settle。
+
+Stop 在 reference commit 前获胜会取消 commit/STEP并置 UNKNOWN_LOCKED、stopped/false；commit 后但 STEP authorization 前获胜保留 REFERENCED、stopped/true且不发 STEP；授权后保持原保守 UNKNOWN_LOCKED、stopped/false。成功 Stop 保持 EN；UNKNOWN 拒绝零/非零 absolute motion，只有新 boot 初始化重置。timeout/fault 仍先 EN HIGH isolation 并锁存 FAULT。所有 GPIO/RMT、等待、日志及 TX 在 controller 锁外；Stop/timeout 使用既有原子 ownership claim。
+
+V0.2 使用已有 busy、position_unknown、unrepresentable_motion、device_fault 拒绝，不改 wire/ACK/唯一终态。没有 VM sense，reference/position_valid 仅在外部持续供电前提下是 open-loop 内部可用性；不含编码器验证、无失步或机械精度保证，运行中 VM 掉电/恢复未解决。
+
+SR-1 实测：boot diagnostic RAW=3913/yaw=0°；首次 target=0 稳定端点 A 为 RAW=3908/yaw=+0.44°（励磁相关 observer 位移）；同 session 首次 +45°稳定端点 B 为 RAW=3403/yaw=+44.82°。A→B 为−505 RAW counts / +44.384766° canonical，controller delta=400 steps。该观测说明本次 +45°相对励磁后 controller reference 执行；不是产品精度或校准结果。无示波器，0 STEP 由生产软件路径确认。SR-1没有测试 Stop 硬件边界。
 
 后续完整控制器职责：
 
@@ -156,11 +164,9 @@ UART/NDJSON/protocol 只由 app_main 调用。protocol 完整验证 motion 后�
 
 Gate A/B/C/D 已按当前硬件与限定场景通过；修复后的 Gate D 在同 session 两次 0°↔+45°端点读数重复。硬件 wrap-around、角度校准、闭环、homing、pitch/roll encoder、负载与长期可靠性仍未验证。
 
-桌面端目前已与固件完成真实 Ping/Pong，但尚未发送 motion/stop。下一阶段先处理 stop/new-motion transaction race，并明确 busy、position UNKNOWN、不可表示低速的拒绝响应策略；之后再做桌面端 -> Protocol V0.1 -> ESP32 -> yaw 单轴实体电机的最小 motion/stop 端到端控制。AS5600/位置反馈不作为前置条件。
+本轮 observer 源码和 reference 语义未修改：controller reference commit 不通知其 re-anchor，boot diagnostic zero 与励磁后 controller logical zero 可以不同。observer 仍可观测首次 EN alignment shift，但不参与成功裁决。
 
-本次已经验证 UART0/COM7 上桌面端与当前固件的 Ping/Pong；桌面端尚未发送 motion 或 stop 控制命令。正式运动命令目前经主机协议测试和真机外部串口验证路径完成，桌面 motion/stop 按钮仍待实现和联调。
-
-stop/new-motion transaction race、busy/position UNKNOWN/不可表示低速的协议拒绝表达、EN hold/release 策略、executor error cleanup 与总动作 timeout 仍待处理。pitch/roll、三轴并发/sync、AS5600 hardware wrap、homing 与闭环未实现或未验证。
+稳定版本已有 Desktop V0.2 motion/Stop E2E、generation race 修复、拒绝码与整体 watchdog。Startup Reference V1 的 SR-1 已完成；reference 前后 Stop 的硬件边界仍需另行验证。EN 产品级 hold/release、真实故障隔离、VM 检测、多轴/负载/长期可靠性仍待解决或验证。pitch/roll、三轴并发/sync、AS5600 hardware wrap、homing 与闭环未验证。
 
 ### safety_manager
 

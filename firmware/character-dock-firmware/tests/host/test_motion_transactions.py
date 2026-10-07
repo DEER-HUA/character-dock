@@ -69,6 +69,12 @@ class MotionTransactionTests(unittest.TestCase):
     def test_timeout_rejects_unacked_stale_and_other_cleanup_owner(self):
         self.case("timeout_guards")
 
+    def test_reference_commit_requires_ack_and_live_uncancelled_owner(self):
+        self.case("reference_ownership")
+
+    def test_timeout_cleanup_forbids_reference_and_step_authorization(self):
+        self.case("reference_timeout")
+
 
 if __name__ == "__main__":
     unittest.main()

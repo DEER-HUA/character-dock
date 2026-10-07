@@ -192,6 +192,15 @@ int main(int argc, char **argv)
     scenario = argv[1];
     const stepper_executor_config_t config = { .max_pulses = 6400 };
     assert(motion_controller_init(&config) == ESP_OK);
+    if (strcmp(scenario, "pending_stop") == 0) {
+        // This legacy case cancels before STEP with an already established reference.
+        injected_b = true;
+        protocol_yaw_motion_t zero = request(0);
+        assert(submit(&zero) == PROTOCOL_ACCEPTED);
+        if (setjmp(worker_idle) == 0) worker_entry(NULL);
+        assert(s_transaction.reference == MOTION_REFERENCE_REFERENCED && !starts);
+        injected_b = false;
+    }
     if (strcmp(scenario, "idle_stop") == 0) stop_request();
     protocol_yaw_motion_t a = request(45);
     assert(submit(&a) == PROTOCOL_ACCEPTED);

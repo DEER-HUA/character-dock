@@ -11,6 +11,7 @@
 #define YAW_PULSES_PER_REV 3200
 #define YAW_START_PPS 160.0
 #define YAW_MAX_RAMP_PULSES 200
+#define YAW_ENABLE_SETTLE_MS 100 // Prototype validation value; not product-calibrated/final.
 // Exact waveform duration + 50% scheduling allowance + 1 s startup/notification allowance.
 #define YAW_WATCHDOG_OVERHEAD_US 1000000
 
@@ -84,6 +85,7 @@ static void yaw_cleanup_fault(uint64_t generation, esp_err_t err, protocol_failu
     if (owned) {
         s_transaction.position_valid = false;
         s_transaction.fault = true;
+        s_transaction.reference = MOTION_REFERENCE_FAULT;
     }
     portEXIT_CRITICAL(&s_lock);
     if (!owned) return;
@@ -121,7 +123,7 @@ static bool yaw_stop(uint64_t generation, bool running)
         ESP_LOGW(TAG, "yaw stopped; generation=%llu STEP LOW; EN unchanged; position UNKNOWN; restart/manual session zero required before absolute motion",
                  (unsigned long long)generation);
     } else {
-        ESP_LOGI(TAG, "stop before start or after completion; generation=%llu STEP LOW; EN unchanged",
+        ESP_LOGI(TAG, "stop before STEP authorization; generation=%llu STEP LOW; EN unchanged",
                  (unsigned long long)generation);
     }
     return true;
@@ -132,6 +134,8 @@ static void yaw_run_transaction(uint64_t generation, const protocol_yaw_motion_t
 {
     const size_t pulses = (size_t)(delta_steps < 0 ? -delta_steps : delta_steps);
     bool running = false;
+    bool arming = false;
+    int64_t settle_deadline_us = 0;
     bool completed = false;
     esp_err_t runtime_error = ESP_OK;
     for (;;) {
@@ -139,6 +143,7 @@ static void yaw_run_transaction(uint64_t generation, const protocol_yaw_motion_t
         const bool owned = motion_transaction_matches(&s_transaction, generation);
         const bool stopped = motion_transaction_stop_requested(&s_transaction, generation);
         const bool reply_pending = owned && s_transaction.stop_replies_pending != 0;
+        const bool referenced = s_transaction.reference == MOTION_REFERENCE_REFERENCED;
         portEXIT_CRITICAL(&s_lock);
         if (!owned) return;
         // Stop owns cancellation immediately, but its ACK must precede executor cleanup/result.
@@ -154,7 +159,7 @@ static void yaw_run_transaction(uint64_t generation, const protocol_yaw_motion_t
             if (yaw_stop(generation, running)) return;
             continue;
         }
-        if (completed || pulses == 0) {
+        if (completed) {
             if (yaw_finish(generation, MOTION_TRANSACTION_COMPLETE, PROTOCOL_FAILURE_NONE)) return;
             continue; // A Stop bound before the atomic completion commit; consume it next iteration.
         }
@@ -172,13 +177,39 @@ static void yaw_run_transaction(uint64_t generation, const protocol_yaw_motion_t
             }
             return; // A different owner must not be cleaned up or published by this worker.
         }
+        if (!referenced) {
+            if (!arming) {
+                portENTER_CRITICAL(&s_lock);
+                const bool may_arm = motion_transaction_mark_arming(&s_transaction, generation);
+                portEXIT_CRITICAL(&s_lock);
+                if (!may_arm) continue;
+                arming = true;
+                runtime_error = stepper_executor_enable(s_yaw, true);
+                settle_deadline_us = esp_timer_get_time() + (int64_t)YAW_ENABLE_SETTLE_MS * 1000;
+            } else if (esp_timer_get_time() >= settle_deadline_us) {
+                portENTER_CRITICAL(&s_lock);
+                const bool committed = motion_transaction_commit_reference(&s_transaction, generation);
+                portEXIT_CRITICAL(&s_lock);
+                if (committed) {
+                    ESP_LOGI(TAG, "yaw open-loop reference committed; generation=%llu current_steps=0 after %d ms enable settle; external VM required, not verified",
+                             (unsigned long long)generation, YAW_ENABLE_SETTLE_MS);
+                }
+            } else {
+                vTaskDelay(1); // Observe Stop/deadline each tick; never wait while holding s_lock.
+            }
+            continue; // Reference commit and STEP authorization are distinct cancellation boundaries.
+        }
+        if (pulses == 0) {
+            if (yaw_finish(generation, MOTION_TRANSACTION_COMPLETE, PROTOCOL_FAILURE_NONE)) return;
+            continue;
+        }
         if (!running) {
             portENTER_CRITICAL(&s_lock);
             const bool may_run = motion_transaction_mark_running(&s_transaction, generation);
             portEXIT_CRITICAL(&s_lock);
             if (!may_run) continue;
             running = true; // Conservative position validity if enable/start subsequently fails.
-            runtime_error = stepper_executor_enable(s_yaw, true);
+            runtime_error = arming ? ESP_OK : stepper_executor_enable(s_yaw, true);
             if (runtime_error == ESP_OK) {
                 runtime_error = stepper_executor_start(s_yaw, delta_steps > 0 ? 0 : 1, s_periods, pulses);
             }
@@ -221,16 +252,17 @@ esp_err_t motion_controller_init(const stepper_executor_config_t *yaw_config)
     }
     const esp_err_t err = stepper_executor_init(yaw_config, &s_yaw);
     if (err != ESP_OK) return err;
-    // Software session zero only, no physical absolute zero or homing feedback.
+    // Boot cannot establish an energized reference; the first accepted motion arms it.
     motion_transaction_init(&s_transaction);
     if (xTaskCreatePinnedToCore(yaw_worker, "yaw_motion", 4096, NULL,
                                 tskIDLE_PRIORITY + 1, &s_task, xPortGetCoreID()) != pdPASS) {
         stepper_executor_enable(s_yaw, false);
         s_transaction.position_valid = false;
         s_transaction.fault = true;
+        s_transaction.reference = MOTION_REFERENCE_FAULT;
         return ESP_ERR_NO_MEM;
     }
-    ESP_LOGW(TAG, "yaw initialized; session temporary zero=0 steps; EN HIGH; waiting for commands");
+    ESP_LOGW(TAG, "yaw initialized; reference UNREFERENCED; EN HIGH; STEP LOW; waiting for commands");
     return ESP_OK;
 }
 
@@ -250,14 +282,19 @@ protocol_accept_result_t motion_controller_request_yaw(const protocol_yaw_motion
     if (s_transaction.fault || s_transaction.last_generation == UINT64_MAX ||
         stepper_executor_state(s_yaw) == STEPPER_EXECUTOR_FAULT) rejection = PROTOCOL_REJECT_DEVICE_FAULT;
     else if (s_transaction.active_generation != 0) rejection = PROTOCOL_REJECT_BUSY;
-    else if (!s_transaction.position_valid) rejection = PROTOCOL_REJECT_POSITION_UNKNOWN;
+    else if (s_transaction.reference != MOTION_REFERENCE_UNREFERENCED &&
+             (s_transaction.reference != MOTION_REFERENCE_REFERENCED || !s_transaction.position_valid)) {
+        rejection = PROTOCOL_REJECT_POSITION_UNKNOWN;
+    }
     else if (stepper_executor_state(s_yaw) != STEPPER_EXECUTOR_READY &&
              stepper_executor_state(s_yaw) != STEPPER_EXECUTOR_STOPPED) rejection = PROTOCOL_REJECT_DEVICE_FAULT;
     if (rejection != PROTOCOL_ACCEPTED) {
         portEXIT_CRITICAL(&s_lock);
         return rejection;
     }
-    const int32_t delta_steps = target_steps - s_transaction.current_steps;
+    const bool needs_reference = s_transaction.reference == MOTION_REFERENCE_UNREFERENCED;
+    // Preflight against the zero that will be committed after settle, never the boot free position.
+    const int32_t delta_steps = target_steps - (needs_reference ? 0 : s_transaction.current_steps);
     const uint64_t generation = motion_transaction_begin(&s_transaction, target_steps);
     const bool accepted = generation != 0;
     if (accepted) {
@@ -277,7 +314,8 @@ protocol_accept_result_t motion_controller_request_yaw(const protocol_yaw_motion
         portEXIT_CRITICAL(&s_lock);
         return PROTOCOL_REJECT_UNREPRESENTABLE;
     }
-    const int64_t budget = (int64_t)(waveform_us + (waveform_us + 1) / 2) + YAW_WATCHDOG_OVERHEAD_US;
+    const int64_t budget = (int64_t)(waveform_us + (waveform_us + 1) / 2) + YAW_WATCHDOG_OVERHEAD_US +
+                          (needs_reference ? (int64_t)YAW_ENABLE_SETTLE_MS * 1000 : 0);
     portENTER_CRITICAL(&s_lock);
     s_watchdog_budget_us = budget;
     portEXIT_CRITICAL(&s_lock);

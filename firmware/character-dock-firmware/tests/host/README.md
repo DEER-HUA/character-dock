@@ -34,7 +34,8 @@ python -m unittest discover -s tests/host -v
   运行/清理故障、watchdog、旧 cleanup 无副作用、事件输出时下一事务可接受，
   并检查每个输出的字段集合、failure_code 条件、原 seq/motion_id 和 512-byte 正文上限。
 - watchdog 使用实际整数 profile 周期之和 + 50% 余量 + 1 秒内部开销，
-  从 ACK 成功写入开始；400 pulses @ 18 deg/s 的预算为 4.75 秒。
+  从 ACK 成功写入开始；已 REFERENCED 的 400 pulses @ 18 deg/s 预算为 4.75 秒，
+  首次 reference 再加 100 ms settle allowance，为 4.85 秒；首次 zero-delta 为 1.1 秒。
   此策略不使用 `duration_ms` 覆盖速度，也不以 timeout 推断完成。
 - `test_serial_tx.py` 使用两个真实 host 线程及 OS mutex；UART shim 每字节让出 CPU，
   验证 ACK/error/pong 与 motion_result 共 120 帧不互相插字节，另检查 TX 正文长度/LF。
@@ -56,5 +57,19 @@ python -m unittest discover -s tests/host -v
   timeout 首因不被改写、deadline 已到但 completion 可收取时仍 completed，
   以及各交错恰好一个终态。状态层另覆盖未 ACK、旧 generation 和其它 cleanup owner。
   注入只在 host 的锁/executor shim 内，不向固件添加测试 hook、delay 或优先级策略。
+
+## Startup Reference V1 验证边界
+
+- 全套 119 项测试继续调用真实 controller worker 与 transaction ownership helper；
+  settle 使用 host clock / task shim 推进虚拟时间，不真实 sleep 100 ms，不改变生产常量。
+- 首次 0°验证 ACK 后 enable、100 ms settle、reference commit、0 次 executor start、
+  completed / true；首次 +45°验证 commit 后授权 400 pulses，正常完成为 400 steps。
+  REFERENCED zero-delta 不重复 enable-settle；ACK 失败仍不使能、不建 reference。
+- Stop 注入覆盖 settle 中、commit 锁之前、commit 后授权之前、授权之后；
+  同时检查 stopped 的 position_valid、UNKNOWN 拒绝 0°/45°、唯一终态和 EN unchanged。
+  settle timeout 与 Stop 双方获胜路径、enable 失败、旧 generation 和 timeout ownership
+  阻止 reference/STEP 授权均有覆盖。原 Protocol/executor/observer 回归继续执行。
+- 这些测试证明软件分支与 ownership 边界，不证明没有 VM sense 时实际供电、
+  100 ms 的物理 settle 充分性、励磁位移、机械端点或真实多核时序。
 
 所有测试都是软件验证，不构成 V0.2 真机、RMT 时序、物理串口延迟或故障电气安全验收。

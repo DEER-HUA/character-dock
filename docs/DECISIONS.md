@@ -4,6 +4,23 @@
 
 本文档记录已经定死的重要决定。后续 Agent 不要随意推翻；如确实需要改变，必须先向用户说明影响并获得明确确认。
 
+## Yaw Startup Reference Semantics V1（prototype 冻结，2026-10-07）
+
+- 按用户冻结决定采用 C' lazy-arm，不在 boot 自动励磁：EN HIGH / STEP LOW，reference UNREFERENCED。`current_steps=0` 不再把 boot 自由位置声明为可用 logical zero。
+- 首次 accepted motion 包括 target=0：完整 ACK transport acceptance 后，worker 授权 enable，EN LOW → 可取消 settle → reference commit。`YAW_ENABLE_SETTLE_MS=100` 为 prototype validation value; not product-calibrated/final。等待在锁外进行，每 tick 观察 Stop/deadline。
+- reference 独立于 transaction phase/busy，以 UNREFERENCED、REFERENCED、UNKNOWN_LOCKED、FAULT 表达；FAULT 与已有 device fault latch 一致。reference commit 与 STEP-start authorization 分别在同一 `s_lock` / generation 机制下裁决。持锁期间不执行 GPIO/RMT、TX、日志或等待。
+- commit 在外部供电前提成立时，将励磁 settle 后的位置定义为本 session 的 open-loop zero（`current_steps=0`）。首次 +45°在其后执行 400 pulses；首次 0°不调用 executor start、不提交 RMT、不发 STEP。已 REFERENCED 的 zero-delta 不重复 arm/settle。
+- Stop 在 commit 前获胜：no commit、no STEP，原 motion stopped / position_valid=false，UNKNOWN_LOCKED；commit 后、STEP 授权前：no STEP，stopped / true，reference 保留；授权后：沿用 stopped / false、UNKNOWN_LOCKED。正常 Stop 保持 EN，不新增自动 release。UNKNOWN 状态拒绝 target=0 和其它 absolute motion，不允许借零目标自动恢复，只有新 boot/session 初始化重置。
+- ACK/唯一 motion_result/timeout ownership 及 failure code 不变；首次事务 watchdog 在既有 waveform + 50% + 1 s 上增加 100 ms settle allowance。enable 失败或 timeout 沿用 EN HIGH fault isolation、position invalid 和 FAULT。
+- observer 仍 READ-ONLY，保持 boot 首个健康 sample 的 diagnostic session reference，controller commit 不 re-anchor observer；failure 不阻断 motion，不参与 reference/Stop/position_valid。app、Protocol V0.1/V0.2 wire contract 不变，无 arm/status 新命令。
+- 无 VM sense，EN LOW 和定时 settle 不确认 VM 或真实机械稳定；运行中掉电/恢复仍未解决。position_valid 是条件性的 open-loop 可用性，不是编码器验证、无失步或绝对精度保证。observer 读数可能包含首次励磁位移，不能直接等同于新的 controller target。
+- 软件验证：119/119 host tests、ESP-IDF v5.5.5 build PASS。Startup Reference Hardware Gate SR-1 亦 PASS，限定于首次0°后同 session +45°的硬件路径；这不是所有 Stop 边界的硬件验收。
+- SR-1 新 boot：UNREFERENCED / EN HIGH / STEP LOW；observer ready，RAW=3913、yaw=0.00°、continuity=1、MD=1/ML=0/MH=0。首次0°（seq=3001）ACK→唯一 completed/valid，约110 ms；生产路径 reference commit 后不调用 STEP executor start。没有示波器，因此 STEP=0 仅由软件执行路径确认。
+- 首次励磁后稳定端点 A：RAW=3908、observer yaw=+0.44°、AGC=65、MAG≈2087–2088；boot→A 的 RAW modular delta=−5 counts，canonical shift=+0.439453°。记录为 observer 观察到的励磁相关位移；用户未目视确认微小跳动，现场听到轻微励磁声音。
+- 同 session +45°（seq=3002）没有再次 commit reference；delta=400 steps、160 pps，唯一 completed/valid、current_steps=400，ACK→terminal约2.500 s。稳定端点 B：RAW=3403、observer yaw=+44.82°、AGC=65、MAG=2133。B−A=−505 RAW counts、+44.384766° canonical。仅为本次观测差值，不是产品精度或校准结果。
+- VM-GND 实测约24V；用户确认 +45°平顺、无异响、全程未触碰机构。无 I2C/continuity/fault/terminal/JSON/panic/reset/assert/WDT 异常；完成后先关24V再关串口。未执行 Stop、回零或其他动作。hardware wrap 仍 NOT VERIFIED。
+- 100 ms 仍为 prototype provisional 值，未产品标定。没有 VM sense；firmware 无法可靠获知24V是否存在或运行中是否掉电/恢复。Startup Reference V1 的 SR-1 已通过，但没有因此完成闭环、校准或 Stop 边界真机验证。
+
 ## AS5600 yaw standalone 验证 checkpoint（2026-10-07）
 
 - standalone 接线记录：AS5600 VCC=3.3V、GND=ESP32 GND、SDA=GPIO8、SCL=GPIO9、DIR=GND、OUT/GPO=NC；GPIO8/9 已审计，与正式固件当前用途不冲突。yaw TMC 接口仍为 STEP=GPIO4、DIR=GPIO5、EN=GPIO6；UART0=GPIO43/44。

@@ -18,6 +18,9 @@ static int lock_depth, tx_locked, starts, stops, results, waits;
 static bool enabled, injected, fail_ack, short_ack, fail_stop_ack, fail_result;
 static bool timeout_window, timeout_stop_injected;
 static int isolation_attempts;
+static int enables, settle_waits, reference_commits;
+static int64_t enabled_at, referenced_at;
+static bool reference_observed;
 static int64_t clock_us;
 static uint64_t first_generation;
 static const char *scenario;
@@ -42,6 +45,12 @@ static void stop_request(void)
 void host_enter(portMUX_TYPE *lock)
 {
     assert(!lock_depth && !*lock);
+    if (is_case("reference_stop") && !injected && enabled &&
+        s_transaction.reference == MOTION_REFERENCE_UNREFERENCED &&
+        clock_us >= enabled_at + (int64_t)YAW_ENABLE_SETTLE_MS * 1000) {
+        injected = true;
+        stop_request(); // Cancellation wins before the reference commit can acquire s_lock.
+    }
     if (timeout_window) {
         // The worker observed still-running at wait(0), but has not claimed timeout yet.
         timeout_window = false;
@@ -56,7 +65,20 @@ void host_exit(portMUX_TYPE *lock)
 {
     assert(lock_depth == 1 && *lock == 1);
     lock_depth = *lock = 0;
-    if (is_case("timeout_before_stop") && !timeout_stop_injected &&
+    if (!reference_observed && s_transaction.reference == MOTION_REFERENCE_REFERENCED &&
+        s_transaction.arming_started) {
+        assert(enabled && clock_us >= enabled_at + (int64_t)YAW_ENABLE_SETTLE_MS * 1000);
+        reference_observed = true;
+        ++reference_commits;
+        referenced_at = clock_us;
+        if (is_case("referenced_stop")) stop_request();
+    }
+    if (is_case("authorized_stop") && !injected && s_transaction.output_started &&
+        s_transaction.phase == MOTION_TRANSACTION_RUNNING) {
+        injected = true;
+        stop_request(); // Start authorization already won; conservatively invalidate position.
+    }
+    if ((is_case("timeout_before_stop") || is_case("settle_timeout_before_stop")) && !timeout_stop_injected &&
         s_transaction.phase == MOTION_TRANSACTION_CLEANUP) {
         // Inject after the ownership commit, before executor fault cleanup starts.
         timeout_stop_injected = true;
@@ -66,8 +88,28 @@ void host_exit(portMUX_TYPE *lock)
     }
 }
 void host_log(const char *tag, const char *fmt, ...) { (void)tag; (void)fmt; assert(!lock_depth); }
-int64_t esp_timer_get_time(void) { return clock_us; }
-void vTaskDelay(TickType_t ticks) { clock_us += (int64_t)ticks * 1000; }
+int64_t esp_timer_get_time(void)
+{
+    if (is_case("settle_stop_timeout") && clock_us >= s_deadline_us && s_deadline_us != 0 &&
+        s_transaction.phase == MOTION_TRANSACTION_RUNNING && !s_transaction.output_started &&
+        !timeout_stop_injected) timeout_window = true;
+    return clock_us;
+}
+void vTaskDelay(TickType_t ticks)
+{
+    assert(!lock_depth);
+    clock_us += (int64_t)ticks * 1000;
+    if (s_transaction.arming_started && s_transaction.reference == MOTION_REFERENCE_UNREFERENCED) {
+        ++settle_waits;
+        if (is_case("settle_stop") && !injected && clock_us >= enabled_at + 30000) {
+            injected = true;
+            stop_request();
+        }
+        if (is_case("settle_timeout") || is_case("settle_stop_timeout") || is_case("settle_timeout_before_stop")) {
+            clock_us = s_deadline_us + 1;
+        }
+    }
+}
 
 BaseType_t xTaskCreatePinnedToCore(TaskFunction_t entry, const char *name, uint32_t stack,
                                   void *arg, unsigned int priority, TaskHandle_t *out, int core)
@@ -126,13 +168,13 @@ static bool output(const char *line, void *context)
         assert(s_transaction.active_generation == 0 && s_transaction.phase == MOTION_TRANSACTION_IDLE);
         assert(state != STEPPER_EXECUTOR_RUNNING && state != STEPPER_EXECUTOR_STOPPING);
         ++results;
-        if (is_case("ready") && results == 1) {
+        if ((is_case("ready") || is_case("repeat_zero")) && results == 1) {
             // New acceptance BEFORE A's event write: checks snapshot and no post-release mutation.
             motion(11, "B", 0, 18);
             assert(s_transaction.active_generation > first_generation);
         }
         if ((is_case("completion_wins") || is_case("deadline_complete_stop")) && results == 1) stop_request();
-        if (is_case("stop_before_timeout") || is_case("stop_before_timeout_ack_fail")) {
+        if (is_case("stop_before_timeout") || is_case("stop_before_timeout_ack_fail") || is_case("settle_stop_timeout")) {
             assert(timeout_stop_injected && enabled && !s_transaction.fault && !isolation_attempts);
             assert(state == STEPPER_EXECUTOR_STOPPED && !s_transaction.position_valid);
             assert(strstr(line, "\"outcome\":\"stopped\"") && !strstr(line, "failure_code"));
@@ -153,10 +195,22 @@ esp_err_t stepper_executor_init(const stepper_executor_config_t *config, stepper
 stepper_executor_state_t stepper_executor_state(const stepper_executor_t *axis)
 { assert(axis == &executor); return state; }
 esp_err_t stepper_executor_enable(stepper_executor_t *axis, bool enable)
-{ assert(axis == &executor && !lock_depth); enabled = enable; return ESP_OK; }
+{
+    assert(axis == &executor && !lock_depth);
+    if (enable) {
+        assert(s_transaction.acknowledged);
+        ++enables;
+        if (is_case("enable_fail")) return ESP_ERR_INVALID_STATE;
+        if (!enabled) enabled_at = clock_us;
+    }
+    enabled = enable;
+    return ESP_OK;
+}
 esp_err_t stepper_executor_start(stepper_executor_t *axis, int dir, const uint32_t *periods, size_t pulses)
 {
     assert(axis == &executor && enabled && !lock_depth && s_transaction.acknowledged);
+    assert(s_transaction.reference == MOTION_REFERENCE_REFERENCED && reference_commits == 1);
+    assert(s_transaction.output_started && clock_us >= referenced_at);
     assert(pulses == 400 && dir == (s_delta_steps > 0 ? 0 : 1));
     for (size_t i = 0; i < pulses; ++i) assert(periods[i] == 6250);
     assert(stepper_executor_validate_profile(periods, pulses) == ESP_OK);
@@ -236,7 +290,8 @@ int main(int argc, char **argv)
     if (is_case("pong")) {
         assert(protocol_handle_line("{\"type\":\"ping\",\"seq\":2147483647}")); return 0;
     }
-    if (is_case("idle")) { stop_request(); assert(results == 0 && s_transaction.position_valid); return 0; }
+    assert(s_transaction.reference == MOTION_REFERENCE_UNREFERENCED && !s_transaction.position_valid);
+    if (is_case("idle")) { stop_request(); assert(results == 0 && !s_transaction.position_valid); return 0; }
     if (is_case("max_result")) {
         const protocol_motion_result_t max_result = { .seq = 2147483647,
             .motion_id = "ABCDEFGHIJKLMNOPQRSTUVWXYZ012345", .outcome = PROTOCOL_MOTION_FAILED,
@@ -263,7 +318,7 @@ int main(int argc, char **argv)
         for (size_t i = 0; i < sizeof(bad) / sizeof(bad[0]); ++i) assert(protocol_handle_line(bad[i]));
         assert(!starts && !results && !s_transaction.active_generation); return 0;
     }
-    if (is_case("unknown")) s_transaction.position_valid = false;
+    if (is_case("unknown")) s_transaction.reference = MOTION_REFERENCE_UNKNOWN_LOCKED;
     if (is_case("pre_fault")) state = STEPPER_EXECUTOR_FAULT;
     fail_ack = is_case("ack_fail");
     short_ack = is_case("short_ack");
@@ -271,27 +326,56 @@ int main(int argc, char **argv)
     fail_result = is_case("result_fail");
     if (is_case("duration")) {
         assert(protocol_handle_line("{\"type\":\"motion\",\"seq\":10,\"motion_id\":\"A\",\"axes\":{\"yaw\":{\"target_deg\":45,\"speed_dps\":18,\"duration_ms\":1}}}"));
-        assert(s_watchdog_budget_us == 4750000); // Budget does not override pulse rate or watchdog.
+        assert(s_watchdog_budget_us == 4850000); // Includes first-reference settle; duration does not override it.
     } else {
-        motion(10, "A", is_case("zero") ? 0 : 45, is_case("low") ? 1 : 18);
+        motion(10, "A", (is_case("zero") || is_case("first_zero") || is_case("repeat_zero")) ? 0 : 45,
+               is_case("low") ? 1 : 18);
     }
     first_generation = s_transaction.active_generation;
     if (is_case("unknown") || is_case("low") || is_case("pre_fault") || is_case("ack_fail") || is_case("short_ack")) {
-        assert(!first_generation && !notifications && !starts && !results); return 0;
+        assert(!first_generation && !notifications && !starts && !results && !enables && !enabled);
+        if (is_case("ack_fail") || is_case("short_ack")) {
+            assert(s_transaction.reference == MOTION_REFERENCE_UNREFERENCED && !s_transaction.position_valid);
+        }
+        return 0;
     }
     assert(first_generation && s_transaction.acknowledged && starts == 0);
-    assert(s_watchdog_budget_us == (is_case("zero") ? 1000000 : 4750000));
+    assert(s_watchdog_budget_us == ((is_case("zero") || is_case("first_zero") || is_case("repeat_zero")) ? 1100000 : 4850000));
     if (is_case("pending_stop")) stop_request();
     if (setjmp(idle) == 0) worker_entry(NULL);
     assert(!s_transaction.active_generation && !lock_depth && !tx_locked);
-    assert(results == (is_case("ready") ? 2 : 1));
+    assert(results == ((is_case("ready") || is_case("repeat_zero")) ? 2 : 1));
+    if (is_case("settle_stop") || is_case("reference_stop") || is_case("settle_stop_timeout")) {
+        assert(!starts && !reference_commits && enabled && !s_transaction.fault);
+        assert(s_transaction.reference == MOTION_REFERENCE_UNKNOWN_LOCKED && !s_transaction.position_valid);
+        motion(13, "unknown_zero", 0, 18);
+        motion(14, "unknown_45", 45, 18);
+        assert(!starts && enables == 1 && results == 1 && reference_commits == 0);
+        return 0;
+    }
+    if (is_case("settle_timeout") || is_case("settle_timeout_before_stop") || is_case("enable_fail")) {
+        assert(!starts && !reference_commits && !enabled && s_transaction.fault);
+        assert(s_transaction.reference == MOTION_REFERENCE_FAULT && !s_transaction.position_valid);
+        return 0;
+    }
+    if (is_case("referenced_stop")) {
+        assert(!starts && reference_commits == 1 && enabled && s_transaction.position_valid);
+        assert(s_transaction.reference == MOTION_REFERENCE_REFERENCED && s_transaction.current_steps == 0);
+        return 0;
+    }
+    if (is_case("authorized_stop")) {
+        assert(starts == 1 && stops == 1 && enabled && !s_transaction.position_valid);
+        assert(s_transaction.reference == MOTION_REFERENCE_UNKNOWN_LOCKED && reference_commits == 1);
+        return 0;
+    }
     if (is_case("stop") || is_case("stop_wins") || is_case("stop_ack_fail") ||
         is_case("stop_before_timeout") || is_case("stop_before_timeout_ack_fail")) {
         assert(stops == 1 && enabled && !s_transaction.position_valid);
         assert(!s_transaction.fault && !isolation_attempts);
         motion(13, "unknown_after_stop", 0, 18);
     } else if (is_case("pending_stop")) {
-        assert(!starts && stops == 1 && s_transaction.position_valid && s_transaction.current_steps == 0);
+        assert(!starts && stops == 1 && !enabled && !s_transaction.position_valid && s_transaction.current_steps == 0);
+        assert(s_transaction.reference == MOTION_REFERENCE_UNKNOWN_LOCKED);
     } else if (is_case("runtime_fail") || is_case("start_fail") || is_case("timeout") ||
                is_case("cleanup_fail") || is_case("timeout_cleanup_fail") || is_case("late_fault") ||
                is_case("isolation_retry") || is_case("timeout_before_stop")) {
@@ -301,7 +385,17 @@ int main(int argc, char **argv)
         if (is_case("isolation_retry")) assert(isolation_attempts == 2);
     } else {
         assert(stops == 0 && s_transaction.position_valid);
-        assert(s_transaction.current_steps == (is_case("ready") || is_case("zero") ? 0 : 400));
+        const bool zero = is_case("ready") || is_case("zero") || is_case("first_zero") || is_case("repeat_zero");
+        assert(s_transaction.current_steps == (zero ? 0 : 400));
+        assert(s_transaction.reference == MOTION_REFERENCE_REFERENCED && reference_commits == 1);
+        if (is_case("first_zero") || is_case("repeat_zero")) {
+            assert(starts == 0 && enables == 1 && settle_waits == YAW_ENABLE_SETTLE_MS);
+            assert(referenced_at == (int64_t)YAW_ENABLE_SETTLE_MS * 1000);
+        }
+        if (is_case("first_45")) {
+            assert(starts == 1 && enables == 1 && settle_waits == YAW_ENABLE_SETTLE_MS);
+            assert(referenced_at == (int64_t)YAW_ENABLE_SETTLE_MS * 1000);
+        }
     }
     if (is_case("result_fail")) {
         fail_result = false;

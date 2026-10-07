@@ -10,14 +10,59 @@ static uint64_t begin(motion_transaction_state_t *state, int32_t target)
     assert(generation != 0);
     assert(!motion_transaction_mark_running(state, generation));
     assert(motion_transaction_acknowledge(state, generation));
+    if (state->reference == MOTION_REFERENCE_UNREFERENCED) {
+        assert(motion_transaction_mark_arming(state, generation));
+        assert(motion_transaction_commit_reference(state, generation));
+    }
     return generation;
 }
 
 static void complete(motion_transaction_state_t *state, uint64_t generation)
 {
+    if (state->reference == MOTION_REFERENCE_UNREFERENCED) {
+        assert(motion_transaction_mark_arming(state, generation));
+        assert(motion_transaction_commit_reference(state, generation));
+    }
     assert(motion_transaction_mark_running(state, generation));
     assert(motion_transaction_claim_cleanup(state, generation));
     assert(motion_transaction_finish(state, generation, MOTION_TRANSACTION_COMPLETE));
+}
+
+static void reference_ownership(void)
+{
+    motion_transaction_state_t state;
+    motion_transaction_init(&state);
+    assert(state.reference == MOTION_REFERENCE_UNREFERENCED && !state.position_valid);
+    const uint64_t a = motion_transaction_begin(&state, 0);
+    assert(a && !motion_transaction_commit_reference(&state, a));
+    assert(!motion_transaction_mark_arming(&state, a));
+    assert(motion_transaction_acknowledge(&state, a));
+    assert(!motion_transaction_claim_completion(&state, a));
+    assert(motion_transaction_mark_arming(&state, a));
+    assert(!motion_transaction_commit_reference(&state, a + 1));
+    assert(motion_transaction_request_stop(&state, a));
+    assert(!motion_transaction_commit_reference(&state, a));
+    assert(motion_transaction_stop_replied(&state, a));
+    assert(motion_transaction_claim_cleanup(&state, a));
+    assert(motion_transaction_finish(&state, a, MOTION_TRANSACTION_CANCELLED));
+    assert(state.reference == MOTION_REFERENCE_UNKNOWN_LOCKED && !state.position_valid);
+    assert(motion_transaction_begin(&state, 0) == 0);
+    assert(motion_transaction_begin(&state, 400) == 0);
+    assert(!motion_transaction_commit_reference(&state, a));
+}
+
+static void reference_timeout(void)
+{
+    motion_transaction_state_t state;
+    motion_transaction_init(&state);
+    const uint64_t a = motion_transaction_begin(&state, 0);
+    assert(motion_transaction_acknowledge(&state, a));
+    assert(motion_transaction_mark_arming(&state, a));
+    assert(motion_transaction_claim_timeout(&state, a) == MOTION_TRANSACTION_TIMEOUT_CLAIMED);
+    assert(!motion_transaction_commit_reference(&state, a));
+    assert(!motion_transaction_mark_running(&state, a));
+    assert(motion_transaction_finish(&state, a, MOTION_TRANSACTION_FAULT));
+    assert(state.reference == MOTION_REFERENCE_FAULT && !state.position_valid);
 }
 
 static void stop_active(void)
@@ -229,6 +274,8 @@ int main(int argc, char **argv)
     else if (strcmp(argv[1], "stop_wins_timeout") == 0) stop_wins_timeout();
     else if (strcmp(argv[1], "timeout_wins_stop") == 0) timeout_wins_stop();
     else if (strcmp(argv[1], "timeout_guards") == 0) timeout_guards();
+    else if (strcmp(argv[1], "reference_ownership") == 0) reference_ownership();
+    else if (strcmp(argv[1], "reference_timeout") == 0) reference_timeout();
     else return 2;
     puts("OK");
     return 0;
