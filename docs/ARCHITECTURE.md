@@ -25,11 +25,12 @@ Character Dock 是一个桌面软件与 ESP32-S3 硬件底座配合的桌宠系�
 - yaw-only `motion -> ack`、整数绝对 step target 和临时 session zero（已完成限定范围的真机验证）
 - 单轴 `stop -> ack` 与有限 restart 测试（已真机验证）
 - 单轴 RMT STEP 执行层正反运动、加减速，以及 RMT 运动期间 UART/Protocol ping-pong 并发（已真机验证）
+- AS5600 yaw read-only observer V1：独立低优先级采样任务，不参与 motion 控制；Gate A/B/C/D 已按限定条件真机验证
 
 当前不实现：
 
 - 三轴联动、pitch/roll 与完整闭环控制器
-- homing、传感器、TMC UART
+- homing、pitch/roll encoder、TMC UART；AS5600 yaw read-only observer V1 已实现，未形成闭环
 - Wi-Fi / BLE
 - OTA
 - AI
@@ -68,6 +69,7 @@ firmware/character-dock-firmware
     ├── protocol
     ├── motion_controller
     ├── stepper_executor
+    ├── yaw_observer
     ├── safety_manager
     └── status_reporter
 ```
@@ -144,11 +146,21 @@ UART/NDJSON/protocol 只由 app_main 调用。protocol 完整验证 motion 后�
 
 当前单轴 RMT executor 真机基线为 ESP-IDF v5.5.5、非 DMA、48-symbol memory、STEP HIGH 10 us、1/16 microstep、每方向 800 pulses（约 1/4 圈），200/400/200 accel/cruise/decel，160 -> 500 -> 160 pps。此基线及并发/stop 验收仅覆盖当前 yaw 测试硬件与测试条件，不代表负载、多轴、长期可靠性或闭环位置反馈已验证。
 
+### yaw_observer
+
+位置：`components/yaw_observer`
+
+当前状态：AS5600 yaw read-only observer V1。使用 GPIO8/9、100 kHz I2C master 读取 AS5600 0x36；独立低优先级任务定期采样，通过 snapshot 提供读数。首个有效样本建立 observer-only session reference，canonical yaw 从约 0°开始。坐标方向为 positive yaw 时 RAW 减少、canonical yaw 增加。
+
+传感器读数、日志或失败状态均不调用 motion_controller、stepper_executor 或 protocol，也不改变 target、Stop 语义或 `position_valid`。采样无效/中断后，恢复时重新锚定；`continuity_valid=false`，不补算或推断采样缺口中的运动。该 reference 不是 controller zero、homing 或机械绝对零位。
+
+Gate A/B/C/D 已按当前硬件与限定场景通过；修复后的 Gate D 在同 session 两次 0°↔+45°端点读数重复。硬件 wrap-around、角度校准、闭环、homing、pitch/roll encoder、负载与长期可靠性仍未验证。
+
 桌面端目前已与固件完成真实 Ping/Pong，但尚未发送 motion/stop。下一阶段先处理 stop/new-motion transaction race，并明确 busy、position UNKNOWN、不可表示低速的拒绝响应策略；之后再做桌面端 -> Protocol V0.1 -> ESP32 -> yaw 单轴实体电机的最小 motion/stop 端到端控制。AS5600/位置反馈不作为前置条件。
 
 本次已经验证 UART0/COM7 上桌面端与当前固件的 Ping/Pong；桌面端尚未发送 motion 或 stop 控制命令。正式运动命令目前经主机协议测试和真机外部串口验证路径完成，桌面 motion/stop 按钮仍待实现和联调。
 
-stop/new-motion transaction race、busy/position UNKNOWN/不可表示低速的协议拒绝表达、EN hold/release 策略、executor error cleanup 与总动作 timeout 仍待处理。pitch/roll、三轴并发/sync、AS5600/homing 未实现或未验证。
+stop/new-motion transaction race、busy/position UNKNOWN/不可表示低速的协议拒绝表达、EN hold/release 策略、executor error cleanup 与总动作 timeout 仍待处理。pitch/roll、三轴并发/sync、AS5600 hardware wrap、homing 与闭环未实现或未验证。
 
 ### safety_manager
 

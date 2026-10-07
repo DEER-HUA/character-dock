@@ -11,7 +11,10 @@
 - 手动操作未能可靠完成 4095→0 边界捕获：**hardware wrap-around NOT VERIFIED**，不记为失败。
 - encoder/motor correspondence 在临时诊断固件与现有安装条件下通过：positive yaw=DIR LOW，400 microstep pulses、160 pps；BEFORE RAW=3597（316.14°）、STATUS=0x67、AGC=64、MAGNITUDE=2108；AFTER RAW=3099（272.37°）、STATUS=0x67、AGC=64、MAGNITUDE=2122；signed delta=-498 counts（-43.77°）。用户实测 VM-GND≈24V，并确认电机自行逆时针约45°、全程未触碰。方向映射为 DIR LOW / positive yaw 时 RAW 减小；符号不构成修改 motor DIR 或 AS5600 DIR 的理由。
 - 实测角差与理论 45°相差约 1.23°。目前磁铁约 4 mm，以临时手工方式热熔胶固定；同轴度、倾斜、气隙均可能影响读数。没有精确校准、重复性统计、全圈线性、误差建模或软件校准证据，不将差值归因于传感器精度或某一个误差源。正式结构应以刚性磁铁座与 PCB/机构定位轴心、磁铁中心、AS5600 芯片中心。
-- 下一阶段允许实现正式 firmware 的 AS5600 **read-only observer**。observer 先统一 yaw/encoder 坐标方向，只验证运动时读数稳定性和重复性；不参与闭环、不更改 target/Stop/`position_valid`，也不改变冻结的 Protocol V0.2。AS5600 的存在不表示 Stop 后位置已知。homing 与 pitch/roll encoder 仍未实现。
+- 正式固件 AS5600 yaw observer V1 已实现并通过 Hardware Observer Gate A/B/C/D。observer 保持 **READ-ONLY**：首个有效 sample 建立 observer-only session reference；positive yaw 对应 RAW decrease、canonical yaw increase。采样中断后在恢复的有效样本 re-anchor，置 `continuity_valid=false`，不推断中断期间的运动。
+- Observer 不改变 motion_controller、motion target、STEP/DIR、Stop、Protocol V0.2 或 `position_valid`；observer failure 不影响上述路径，AS5600 存在不表示 Stop 后位置已知。当前没有 encoder closed-loop、homing、pitch/roll encoder、角度校准或精度承诺。
+- Gate D 首轮因 VM-GND 电解电容机械损坏及测试中的异常放电，供电状态不可信，标记 **INVALIDATED / NEEDS_RETEST**，旧数据不得与复测混算。更换同规格电容并确认硬件状态后，新 boot/session 的四段往返 Gate D PASS：起始 (3923, 0.00°)，A45 (3423, +43.95°)，A0 (3925, −0.18°)，B45 (3423, +43.95°)，B0 (3925, −0.18°)；45°重复差 0.00°，0°重复差 0.00°，回零各约 0.18°（2 counts）。全程无人触碰，四段运动平滑、声音正常、无异常嗡鸣或明显振动。
+- Gate A/B/C/D 最终均 PASS（仅首轮 Gate D 作废，修复后复测 PASS）。Gate A 验证正式 observer 静态读取及 Ping 共存；Gate B 验证方向/连续性；Gate C 验证 +45°正式 motion 与只读 observer 共存；Gate D 验证同 session 两次 0°↔+45°端点重复性。Hardware 4095→0 wrap-around 仍 **NOT VERIFIED**。
 - standalone 诊断后，正式 Character Dock firmware 已在 24V OFF 下重新 build/flash；COM7 启动识别 16MB Flash，`ping seq=1` 返回 `protocol_version:"0.2"`。板上恢复正式 firmware，未执行 motion/Stop。
 
 ## Desktop V0.2 checkpoint 与验收边界（2026-10-06）

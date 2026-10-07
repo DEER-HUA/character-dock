@@ -7,6 +7,7 @@
 #include "protocol.h"
 #include "serial_transport.h"
 #include "status_reporter.h"
+#include "yaw_observer.h"
 
 #define FIRMWARE_VERSION "0.1.0"
 #define MOTOR_STEP_GPIO GPIO_NUM_4
@@ -46,6 +47,9 @@ void app_main(void)
     } else {
         ESP_LOGE(TAG, "yaw controller unavailable: %s; no motion acceptance", esp_err_to_name(motor_err));
     }
+
+    // Optional sampling starts after motor safety and the serialized runtime log sink.
+    yaw_observer_init();
 
     while (true) {
         char line[SERIAL_TRANSPORT_LINE_BUFFER_SIZE];

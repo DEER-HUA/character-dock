@@ -2,17 +2,23 @@
 
 更新时间：2026-10-07
 
-## 当前 checkpoint：AS5600 yaw encoder standalone bring-up
+## 当前 checkpoint：AS5600 yaw observer V1
 
-- AS5600 standalone bring-up：**PASS**。临时诊断工程使用 ESP-IDF v5.5.5 新 I2C master API，GPIO8/9、100 kHz，只读探测/采样地址 0x36；正式固件未集成 AS5600。
+- AS5600 standalone bring-up：**PASS**。临时诊断工程使用 ESP-IDF v5.5.5 新 I2C master API，GPIO8/9、100 kHz，只读探测/采样地址 0x36。正式固件现已集成 AS5600 yaw observer V1；observer 仅采样和报告，不参与 motion 控制。
 - 当前临时接线：VCC→3.3V、GND→GND、SDA→GPIO8、SCL→GPIO9、DIR→GND、OUT/GPO→NC。GPIO8/9 已审计，与正式固件当前用途不冲突。I2C probe 成功。
 - 静止样本：STATUS=0x67（MD=1、ML=0、MH=0），RAW 3884–3885（341.37–341.46°），AGC=68，MAGNITUDE=2139–2141；RAW 峰峰变化约 1 count。手动转轴时 RAW 连续随方向变化，未观察到随机跳变或 I2C error。
 - **硬件 4095/0 wrap-around 未验证**。曾尝试手动确认边界，但没有可靠捕获跨界证据；状态不是 FAIL。
 - Encoder/motor correspondence：**PASS（当前临时安装与测试条件）**。24V 实测约 24V；无人触碰机构；positive yaw 使用 DIR LOW，软件输出 400 pulses、160 pps（理论约 45°）。AS5600：BEFORE STATUS=0x67、RAW=3597、316.14°、AGC=64、MAGNITUDE=2108；AFTER STATUS=0x67、RAW=3099、272.37°、AGC=64、MAGNITUDE=2122；signed delta=-498 counts、-43.77°。用户目视确认电机自行逆时针约 45°、运行正常、全程未触碰。当前方向关系：positive yaw / DIR LOW → AS5600 RAW decreases；负号是坐标方向差异，不要求改变 motor DIR 或 AS5600 DIR。
-- 安装和角度限制：约 4 mm 磁铁当前以手工方式用热熔胶固定，非最终定位结构；轴、磁铁、芯片的同轴度、倾斜和气隙可能有误差。一次理论 45° 测得 43.77°，差约 1.23°，尚无依据归因于芯片精度或任一单独误差源。未做精确角度校准、重复性统计、全圈线性测试、偏心/倾斜误差建模或软件校准；正式结构需用刚性磁铁座和 PCB/结构定位轴心、磁铁中心及芯片中心。
-- AS5600 尚未集成正式 firmware：无 encoder closed-loop、无 homing、无 pitch/roll encoder；未改变 Protocol V0.2。Stop 后 `position_valid` 继续遵循现有 open-loop 行为，不因 standalone 编码器测试而宣称位置已知。
-- 测试后已在 24V OFF 下恢复正式固件：ESP-IDF v5.5.5 build/COM7 flash PASS，启动识别 16MB Flash，Ping 返回 `protocol_version:"0.2"`。当前板上是正式 Character Dock firmware；本次恢复后没有电机动作。
-- 下一主任务：在正式 firmware 中实现 **AS5600 read-only yaw observer**，先统一 encoder/yaw 坐标方向并验证正式固件运动时读取的稳定性和重复性；只读观察，不参与闭环或更改 V0.2 语义。
+- 安装和角度限制：约 4 mm 磁铁当前以手工方式用热熔胶固定，非最终定位结构；轴、磁铁、芯片的同轴度、倾斜和气隙可能有误差。Standalone 一次理论 45°测得 43.77°，差约 1.23°，尚无依据归因于芯片精度或任一单独误差源。Gate D 只验证同 session 的两组端点重复，不是统计学重复性或精度校准；未做全圈线性测试、偏心/倾斜误差建模或软件校准。正式结构需用刚性磁铁座和 PCB/结构定位轴心、磁铁中心及芯片中心。
+- 正式 observer 的零点只属于 observer diagnostic session：首个有效样本建立 session reference，并将 canonical yaw 设为约 0°。它不是 Protocol 零位、motion_controller 零位、homing 或机械绝对零位。当前坐标关系为 positive yaw → AS5600 RAW decrease → canonical yaw increase。
+- 采样中断或无效样本后，observer 在恢复的有效样本处重新锚定，不跨缺失区间推测或补算运动；`continuity_valid=false` 表示采样连续性丢失，丢失的运动不会被推断。observer 失败或无效不改变 motion_controller、Stop、Protocol V0.2 或 `position_valid`。
+- Observer V1 软件验证：106/106 host tests、ESP-IDF v5.5.5 build、`git diff --check` 均通过；正式镜像约 272 KB，无第三方依赖。
+- Hardware Observer Gate A：**PASS**。正式固件启动与 16MB Flash 正常，observer ready/valid；静止 RAW 稳定、磁状态正常；runtime Ping/Pong 完整共存。Gate B：**PASS**。24V OFF 手动方向验证确认逆时针 positive yaw 时 RAW 减少、canonical yaw 增加，反向变化一致，continuity 有效；未发生 wrap。
+- Hardware Observer Gate C：**PASS**。正式 +45° motion 的 observer 读数连续增加至 +43.24° 附近；motion completed 且 `position_valid=true`。observer 保持只读，与 motion 共存正常。
+- 首轮 Gate D 因 TMC2209 VM-GND 外接电容机械损坏及测试期间异常放电，供电条件不可信，已标记 **INVALIDATED / NEEDS_RETEST**，其数据仅作历史诊断且不与复测合并。更换同规格电解电容后，用户确认极性、MS1/MS2/VIO、EN、STEP、VM-GND 电压及静态状态正常，异常嗡鸣消失。
+- 修复后 Hardware Observer Gate D：**PASS**。同一新 boot/session 完成 0°→+45°→0°→+45°→0°，全程无人触碰；四段均平顺，声音恢复正常，无异常嗡鸣或明显振动。起始 RAW=3923、yaw=0.00°；A45=3423、+43.95°；A0=3925、−0.18°；B45=3423、+43.95°；B0=3925、−0.18°。`repeat_45_diff=0.00°`、`repeat_0_diff=0.00°`；两次回零偏差均约 0.18°（2 counts）。四个 motion 均 ACK、唯一 `motion_result=completed` 且 `position_valid=true`。continuity=1，MD=1/ML=0/MH=0，AGC=64–68，MAGNITUDE=2072–2140；未见 I2C error、observer unavailable、busy/fault、JSON corruption、reset、panic、assert 或 WDT。
+- AS5600 硬件 4095/0 wrap-around 仍 **NOT VERIFIED**。当前磁铁约 4 mm 且为临时手工热熔胶固定；没有精确角度校准、闭环控制或精度承诺。没有 homing、pitch/roll encoder，也没有因 observer 存在而改变 Stop 后位置可信度；Stop 后 `position_valid` 仍按现有 open-loop 语义处理。
+- 下一步：AS5600 yaw observer V1 checkpoint 收口完成；后续工作等待另行安排。硬件 wrap、刚性安装、校准或闭环均不是本 checkpoint 已完成事项。
 
 ## Desktop Protocol V0.2 checkpoint（历史状态）
 

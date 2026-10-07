@@ -4,9 +4,9 @@
 
 当前 Desktop Protocol V0.2 implementation / core yaw E2E：**DONE**。57/57 tests、typecheck、build、diff-check PASS，最终限定 review NO BLOCKER；用户确认核心 yaw lifecycle 真机 E2E PASS。
 
-AS5600 yaw encoder standalone bring-up：**DONE**。独立 I2C 探测、静止/手转读取及 encoder/motor correspondence 已按限定范围真机验证；硬件 wrap-around 未验证。测试后正式 Character Dock firmware 已重新 build、flash 并通过 V0.2 Ping。
+AS5600 yaw encoder standalone bring-up 与正式固件 yaw observer V1：**DONE**。Observer 软件 106/106 host tests、build、diff-check PASS；Hardware Observer Gate A/B/C/D 修复后均 PASS。硬件 wrap-around 未验证；observer 只读，不参与闭环或改变 Protocol V0.2、Stop、`position_valid`。
 
-下一主任务：**正式 Firmware 中实现 AS5600 read-only yaw observer**。仅采集和报告编码器读数，先统一 encoder/yaw 坐标方向并验证正式 firmware 运动时读数稳定性与重复性；不得参与闭环、改变 motion target、Stop 行为、`position_valid` 或 Protocol V0.2。
+AS5600 observer V1 checkpoint 已完成。后续主任务等待另行安排；不要把硬件 wrap、精度校准或闭环视为已完成。
 
 状态标记只使用：
 
@@ -52,7 +52,7 @@ AS5600 yaw encoder standalone bring-up：**DONE**。独立 I2C 探测、静止/�
 | DONE | Action Engine Phase 1 软件实现与验证 | `look_left`→yaw +45°/18 deg/s、`look_center`→yaw 0°/18 deg/s、`stop`→现有 stop；6 项 Node 测试、typecheck、build 通过；ACK 仅 accepted，无完成事件、队列或自动动作 |
 | DONE | Action Engine Phase 1 针对性单轴 yaw 真机验收 | COM7；Look Left generation=9 转约 +45°，Look Center generation=10 返回 session zero；generation=11 运动中 Stop 提前停止，ACK 正常，STEP LOW、EN unchanged、position UNKNOWN；UI 禁用绝对动作。open-loop 人工 session zero，不是编码器闭环或精确角度验证 |
 | DONE | AS5600 yaw encoder standalone bring-up | GPIO8/9、100 kHz、0x36 probe；静止磁状态/RAW 与手转连续性通过；hardware wrap-around 未验证；400 pulse positive yaw 对应 −43.77° encoder delta，用户确认电机自行转约45°且全程未触碰 |
-| TODO | 正式 Firmware AS5600 read-only yaw observer | 仅集成只读采样；先统一 yaw/encoder 方向，验证运动中的读数稳定性与重复性；不影响闭环、Stop、position_valid 或 Protocol V0.2 |
+| DONE | 正式 Firmware AS5600 read-only yaw observer V1 | 只读采样；首个有效样本建立 observer-only session reference；positive yaw 对应 RAW decrease、canonical yaw increase；Gate A/B/C/D 修复后通过。采样中断后 re-anchor 并标记 continuity_valid=false，不推断丢失运动；不影响 controller、Stop、position_valid 或 Protocol V0.2 |
 | TODO | B1/B2 实际串口帧边界复验 | 在真机 UART 上验证 raw NUL、正文 CR、CRLF 与 512-byte 边界恢复；host 测试通过不代表物理串口已验证 |
 | TODO | USB-only 条件下人工复验 Device Console | 多次 Ping、断开/重连、USB 拔出状态及日志；不发送电机命令、不要求 24V 电源，作为桌面控制前的辅助检查 |
 
@@ -72,8 +72,8 @@ AS5600 yaw encoder standalone bring-up：**DONE**。独立 I2C 探测、静止/�
 | DONE | V0.2 planned yaw normal/lifecycle hardware validation | 用户报告安全 boot、0.2 pong、motion completed/回零、Stop/stopped、position_unknown、busy、终态后立即下一 motion、unrepresentable_motion、idle Stop 及后续 motion 均通过；非真实 fault injection 验收 |
 | DONE | Desktop Protocol V0.2 implementation | capability protocol_version=0.2、motion_result parsing、accepted/completed 分离、四种拒绝码、terminal-driven Action Engine、独立 Stop 并发；57/57 tests、typecheck/build/diff-check PASS；无 30 秒 terminal timeout |
 | DONE | Desktop Protocol V0.2 core yaw hardware E2E | 用户确认 COM7 / 0.2 Pong、约 +45°及回 session 0°、ACK != completion、terminal 后立即下一动作无 busy；原 motion seq=12 / desktop_yaw_45、Stop seq=13 独立 ACK，原 motion stopped / position_valid=false；实体提前停止，Desktop UNKNOWN，UI 阻止绝对 Look |
-| DONE | AS5600 yaw encoder standalone bring-up | 独立诊断与对应关系验证完成；hardware wrap-around 未验证，正式固件尚未集成 |
-| TODO | 正式 Firmware AS5600 read-only yaw observer | 单独采样，不参与运动决策；验证 yaw 坐标方向、运动时稳定性与重复性 |
+| DONE | AS5600 yaw encoder standalone bring-up | 独立诊断与对应关系验证完成；hardware wrap-around 未验证。正式固件 observer V1 状态见上方 DONE 项 |
+| DONE | 正式 Firmware AS5600 read-only yaw observer V1 | 单独采样，不参与运动决策；方向、正式 motion 共存和同 session 0°/45°重复性已通过 Gate A/B/C/D；hardware wrap 仍未验证 |
 
 验收边界：yaw 仍是无 encoder/homing 的 open-loop session estimate。reconnect/Ping 保留 uncertainty 已由软件测试验证，本轮未再单独硬件复验；未做真实 execution_timeout 或 device_fault / RMT / GPIO / EN / TMC 故障注入；pitch/roll 未验证，Action Engine Phase 2 未实现。
 
