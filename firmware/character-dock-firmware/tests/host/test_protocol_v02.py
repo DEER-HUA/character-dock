@@ -30,10 +30,11 @@ class ProtocolV02Tests(unittest.TestCase):
             path.write_text(content, encoding="utf-8")
         cjson = Path(os.environ["IDF_PATH"]) / "components/json/cJSON"
         includes = [build / "stubs", cjson, FIRMWARE / "components/motion_controller",
-                    *[FIRMWARE / f"components/{name}/include" for name in ["protocol", "serial_transport", "motion_controller", "stepper_executor"]]]
+                    *[FIRMWARE / f"components/{name}/include" for name in ["protocol", "serial_transport", "motion_controller", "stepper_executor", "yaw_feedback", "yaw_observer"]]]
         sources = [FIRMWARE / "components/protocol/protocol.c", FIRMWARE / "components/protocol/json_lexical.c",
                    FIRMWARE / "components/serial_transport/serial_transport.c",
                    FIRMWARE / "components/motion_controller/motion_transaction.c", cjson / "cJSON.c",
+                   FIRMWARE / "components/yaw_feedback/yaw_feedback.c",
                    FIRMWARE / "components/stepper_executor/stepper_profile.c",
                    Path(__file__).with_name("protocol_v02_cases.c")]
         objects = []
@@ -176,8 +177,8 @@ class ProtocolV02Tests(unittest.TestCase):
     def test_duration_budget_does_not_override_waveform_or_watchdog(self):
         self.terminal(self.case("duration"), "completed", True)
 
-    def test_late_hardware_completion_wins_deadline(self):
-        self.terminal(self.case("late_complete"), "completed", True)
+    def test_late_pulse_completion_cannot_bypass_feedback_deadline(self):
+        self.terminal(self.case("late_complete"), "failed", False, "execution_timeout")
 
     def test_stop_between_terminal_poll_and_timeout_claim(self):
         frames = self.case("stop_before_timeout")
@@ -190,10 +191,10 @@ class ProtocolV02Tests(unittest.TestCase):
         self.assertEqual(frames[1], {"type": "ack", "seq": 12, "request_type": "stop"})
         self.terminal(frames, "failed", False, "execution_timeout")
 
-    def test_deadline_completion_commit_wins_late_stop(self):
+    def test_deadline_pulse_done_without_verify_times_out_despite_late_stop(self):
         frames = self.case("deadline_complete_stop")
-        self.terminal(frames, "completed", True)
-        # Stop arrives after completion commit, but before the completed frame is written.
+        self.terminal(frames, "failed", False, "execution_timeout")
+        # Pulse completion is not closed-loop completion; timeout already owns cleanup.
         self.assertEqual(frames[1], {"type": "ack", "seq": 12, "request_type": "stop"})
 
     def test_deadline_stop_preserves_en_without_fault_isolation(self):
@@ -204,7 +205,7 @@ class ProtocolV02Tests(unittest.TestCase):
         for case, outcome, valid, failure in [
             ("stop_before_timeout", "stopped", False, None),
             ("timeout_before_stop", "failed", False, "execution_timeout"),
-            ("deadline_complete_stop", "completed", True, None),
+            ("deadline_complete_stop", "failed", False, "execution_timeout"),
         ]:
             with self.subTest(case=case):
                 self.terminal(self.case(case), outcome, valid, failure)

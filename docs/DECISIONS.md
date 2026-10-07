@@ -1,10 +1,26 @@
 # Character Dock 已定决策
 
-更新时间：2026-10-07
+更新时间：2026-10-08
 
 本文档记录已经定死的重要决定。后续 Agent 不要随意推翻；如确实需要改变，必须先向用户说明影响并获得明确确认。
 
-## Yaw Characterization V2：Energized Reference（2026-10-07）
+## Yaw Closed-loop V1：当前软件实现决定（2026-10-08）
+
+- 在稳定 `eff8c38` 上实现有限端点反馈，不使用连续 PID、YC2 global scale correction 或自动重新归零。状态 **SOFTWARE PASS / PRE_HARDWARE PASS / FEEDBACK-GATED COMPLETION HW PASS / BOUNDED CORRECTION HW PENDING**。CL1_HW2_NEEDS_REVIEW表示本次未触发correction，不是硬件失败。
+- motion_controller 是唯一决策者；小型 `yaw_feedback` 仅处理 cached snapshot 的健康、窗口、中位数、坐标和纠偏决定。observer 保持 READ-ONLY boot diagnostic reference，方向/unwrap/采样不变；新增 readonly integer unwrapped yaw count，复用现有 sample_counter。
+- controller energized reference commit 后捕获事件序号 S，忽略 ≤S+1 的样本；至少3个不同完整有效样本（S+2起）建立稳定 reference。controller feedback reference 独立于 observer reference，建立后 session 内不重建。
+- prototype provisional 值集中于 yaw_feedback header：最大 age150 ms、稳定跨度至少100 ms、3样本 P-P≤2 counts、每阶段500 ms；成功≤0.5°、触发>0.6°、中间带一次额外稳定窗口；单次18/总44 pulses、最多3次、最少2、改善至少2 counts、最多一次反向。纠偏速度=min(request,9 dps)，不可表示时拒绝，不提速；这些不是产品最终值。
+- current_steps 是最后 verified completed nominal target；实际 signed pulse ledger 只累计完整完成并reap的 burst，不能视为编码器角度真值或 wire state。primary 仍按理论 round(target×3200/360)-current_steps；纠偏也只用理论换算。
+- 首次target=0保持0 STEP；它仍需建立feedback reference并验证，不允许因漂移变为首次纠偏。REFERENCED zero-delta不再无条件fast-complete，可有限纠偏。
+- 任意STEP授权是事务sticky事实，直到terminal：Stop在reference未完整时或曾授权STEP时产生stopped/false、UNKNOWN_LOCKED；完整reference、未STEP且最近verified位置仍健康可stopped/true。成功Stop保持EN，不自动home或release。timeout与其它terminal遵循同一generation/ownership。
+- 普通反馈失效/不收敛wire暂映射现有failed/device_fault/false，内部保留reference_failed/unavailable/discontinuity/stale/window_timeout/not_converged原因，UNKNOWN_LOCKED但不锁存hard executor fault。硬件或安全cleanup失败仍走FAULT/EN HIGH隔离；total deadline从ACK成功开始不续期。
+- total deadline的比较和推进是同一`s_lock`内的原子裁决，不得沿用锁外旧时间：集中入口`yaw_advance_locked`在reference、burst、phase、verify/completion等推进点读取fresh monotonic now；`now>=deadline`视为timeout并当场commit CLEANUP ownership。completion claim与nominal target提交同锁；后续late worker不得commit/reference/start/completed。Stop先绑定仍按旧ownership获胜，timeout先claim后不被late Stop改写；cleanup/TX/log/等待均在锁外。不以margin或延长deadline规避竞争。
+- burst序号与事务generation分别校验；每次必须完整reap后才复用波形buffer和启动下一次。executor保持同核单owner、queue depth=1，使用官方ISR完成回调与local ticket；旧ticket的软件注入测试不替代真实ISR时序验证，未来改owner/core/queue必须重新审计。
+- completed/position_valid=true在本实现中要求finite pulses完成及fresh/stable端点进入候选成功带；wire字段不变、ACK仍只是accepted。这不是机械绝对精度、校准或产品合格证明。
+- APP、Protocol V0.1/V0.2文件及wire contract不变；未新增第三方依赖。194/194 host tests、ESP-IDF build及diff-check通过；P1 atomic deadline blocker CLOSED。CL1_HW1：首次0反馈reference count=25、verify误差0；+15 primary 133 pulses、measured14.766°、error+0.234°、correction=0、completed/true、current_steps=133。CL1_HW2：首次0 feedback_zero_count=3；+45 primary 400 pulses、measured45.176°、error−0.176°、correction=0、completed/true、current_steps=400。两次均自然进入±0.5° prototype success band，验证feedback参与completed判定且系统没有执行不必要的correction。Correction与reverify已有host coverage，真机pending；不降低阈值、不加scale/offset、不随机重复运动。该pending须在Pre-PCB Freeze前关闭。prototype参数不是产品最终值；不承诺产品精度。无VM sense、hardware wrap NOT VERIFIED；磁铁/AS5600几何精修推迟至PCB+3D阶段。
+- 下一主线为 Desktop / Action Engine integration with feedback-gated yaw motion；correction硬件pending继续跟踪但不阻塞APP/Action集成。
+
+## Yaw Characterization V2：Energized Reference（历史 checkpoint，2026-10-07）
 
 - 状态：**YC2_DATA_PASS**。数据采集基于 committed HEAD `f85e8ec`、Startup Reference Semantics V1 的 SR1_PASS；同一 boot/session、VM-GND 实测 24V、18 dps。AS5600 observer 全程 READ-ONLY，continuity=1、MD=1/ML=0/MH=0；无 I2C error、fault、reset、panic、assert 或 WDT。用户确认全程未触碰机构。hardware wrap 仍 **NOT VERIFIED**。
 - boot observer RAW=3410、diagnostic yaw=0°。首次 target=0 建立 energized controller reference：R=RAW 3439、diagnostic yaw=-2.55°；boot→R 约29 RAW counts，是本次励磁相关位移。它再次说明 startup alignment shift 不是固定 offset，不把该差值用于校准。

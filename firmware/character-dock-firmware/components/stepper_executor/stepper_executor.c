@@ -3,6 +3,7 @@
 
 #include <stdatomic.h>
 #include <stdlib.h>
+#include <limits.h>
 
 #include "driver/rmt_tx.h"
 #include "freertos/semphr.h"
@@ -22,24 +23,37 @@ struct stepper_executor {
     rmt_symbol_word_t *symbols;
     SemaphoreHandle_t done;
     atomic_int state;
+    atomic_int burst_sequence;
+    atomic_int completed_sequence;
     bool channel_enabled;
     bool step_gpio_reclaimed;
 };
 
-static bool on_trans_done(rmt_channel_handle_t channel, const rmt_tx_done_event_data_t *event,
-                          void *user_data)
+static bool complete_burst(stepper_executor_t *axis, uint32_t sequence, size_t num_symbols)
 {
-    stepper_executor_t *axis = user_data;
+    if (!sequence || sequence != (uint32_t)atomic_load(&axis->burst_sequence)) return false;
     int expected = STEPPER_EXECUTOR_RUNNING;
-    const int result = event->num_symbols == axis->pulse_count + 1
+    const int result = num_symbols == axis->pulse_count + 1
                            ? STEPPER_EXECUTOR_DONE : STEPPER_EXECUTOR_FAULT;
     if (!atomic_compare_exchange_strong(&axis->state, &expected, result)) {
         return false;
     }
-
+    atomic_store(&axis->completed_sequence, (int)sequence);
     BaseType_t woken = pdFALSE;
     xSemaphoreGiveFromISR(axis->done, &woken);
     return woken == pdTRUE;
+}
+
+static bool on_trans_done(rmt_channel_handle_t channel, const rmt_tx_done_event_data_t *event,
+                          void *user_data)
+{
+    (void)channel;
+    stepper_executor_t *axis = user_data;
+    // IDF 5.5.5 moves the descriptor to COMPLETE before invoking this callback.
+    // The sole caller is pinned to this ISR's core, so it cannot start another
+    // burst until this ISR returns and wait() reaps the completion token.
+    const uint32_t sequence = (uint32_t)atomic_load(&axis->burst_sequence);
+    return complete_burst(axis, sequence, event->num_symbols);
 }
 
 esp_err_t stepper_executor_init(const stepper_executor_config_t *config, stepper_executor_t **out)
@@ -63,6 +77,8 @@ esp_err_t stepper_executor_init(const stepper_executor_config_t *config, stepper
     axis->en_gpio = config->en_gpio;
     axis->max_pulses = config->max_pulses;
     atomic_init(&axis->state, STEPPER_EXECUTOR_READY);
+    atomic_init(&axis->burst_sequence, 0);
+    atomic_init(&axis->completed_sequence, 0);
 
     // Preload EN disabled before enabling its output driver.
     esp_err_t err = gpio_set_level(axis->en_gpio, 1);
@@ -156,7 +172,14 @@ esp_err_t stepper_executor_enable(stepper_executor_t *axis, bool enable)
 esp_err_t stepper_executor_start(stepper_executor_t *axis, int dir_level,
                                  const uint32_t *period_us, size_t pulse_count)
 {
-    if (!axis || !period_us || !pulse_count || pulse_count > axis->max_pulses ||
+    uint32_t ticket;
+    return stepper_executor_start_burst(axis, dir_level, period_us, pulse_count, &ticket);
+}
+
+esp_err_t stepper_executor_start_burst(stepper_executor_t *axis, int dir_level,
+    const uint32_t *period_us, size_t pulse_count, uint32_t *burst_ticket)
+{
+    if (!axis || !burst_ticket || !period_us || !pulse_count || pulse_count > axis->max_pulses ||
         (dir_level != 0 && dir_level != 1)) {
         return ESP_ERR_INVALID_ARG;
     }
@@ -164,6 +187,7 @@ esp_err_t stepper_executor_start(stepper_executor_t *axis, int dir_level,
     if (state != STEPPER_EXECUTOR_READY && state != STEPPER_EXECUTOR_STOPPED) {
         return ESP_ERR_INVALID_STATE;
     }
+    if (atomic_load(&axis->burst_sequence) == INT_MAX) return ESP_ERR_INVALID_STATE;
     const esp_err_t profile_err = stepper_executor_validate_profile(period_us, pulse_count);
     if (profile_err != ESP_OK) return profile_err;
     for (size_t i = 0; i < pulse_count; ++i) {
@@ -195,6 +219,10 @@ esp_err_t stepper_executor_start(stepper_executor_t *axis, int dir_level,
     vTaskDelay(pdMS_TO_TICKS(DIR_SETUP_MS) + 1);
     xSemaphoreTake(axis->done, 0);
     axis->pulse_count = pulse_count;
+    const int sequence = atomic_load(&axis->burst_sequence) + 1;
+    atomic_store(&axis->burst_sequence, sequence);
+    atomic_store(&axis->completed_sequence, 0);
+    *burst_ticket = (uint32_t)sequence;
     atomic_store(&axis->state, STEPPER_EXECUTOR_RUNNING);
     const rmt_transmit_config_t tx_config = {
         .loop_count = 0,
@@ -211,7 +239,12 @@ esp_err_t stepper_executor_start(stepper_executor_t *axis, int dir_level,
 
 esp_err_t stepper_executor_wait(stepper_executor_t *axis, TickType_t timeout_ticks)
 {
-    if (!axis) {
+    return stepper_executor_wait_burst(axis, axis ? (uint32_t)atomic_load(&axis->burst_sequence) : 0, timeout_ticks);
+}
+
+esp_err_t stepper_executor_wait_burst(stepper_executor_t *axis, uint32_t burst_ticket, TickType_t timeout_ticks)
+{
+    if (!axis || !burst_ticket || burst_ticket != (uint32_t)atomic_load(&axis->burst_sequence)) {
         return ESP_ERR_INVALID_ARG;
     }
     const int state = atomic_load(&axis->state);
@@ -222,7 +255,8 @@ esp_err_t stepper_executor_wait(stepper_executor_t *axis, TickType_t timeout_tic
     if (xSemaphoreTake(axis->done, timeout_ticks) != pdTRUE) {
         return ESP_ERR_TIMEOUT;
     }
-    if (atomic_load(&axis->state) != STEPPER_EXECUTOR_DONE) {
+    if (atomic_load(&axis->state) != STEPPER_EXECUTOR_DONE ||
+        burst_ticket != (uint32_t)atomic_load(&axis->completed_sequence)) {
         return ESP_ERR_INVALID_STATE;
     }
     atomic_store(&axis->state, STEPPER_EXECUTOR_READY);

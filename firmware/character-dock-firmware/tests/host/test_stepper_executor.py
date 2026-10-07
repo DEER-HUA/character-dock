@@ -116,6 +116,8 @@ class StepperExecutorTests(unittest.TestCase):
     def test_normal_stop_preserves_en(self): self.case("normal_stop")
     def test_pending_fault_is_collected_without_waiting(self): self.case("fault_poll")
     def test_pending_completion_is_collected_without_waiting(self): self.case("done_poll")
+    def test_old_burst_completion_cannot_finish_equal_length_new_burst(self): self.case("old_burst")
+    def test_stale_wait_ticket_cannot_consume_new_completion(self): self.case("old_ticket")
 
 
 if __name__ == "__main__": unittest.main()

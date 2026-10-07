@@ -38,6 +38,10 @@ esp_err_t stepper_executor_enable(stepper_executor_t *axis, bool enable);
 esp_err_t stepper_executor_start(stepper_executor_t *axis, int dir_level,
                                  const uint32_t *period_us, size_t pulse_count);
 esp_err_t stepper_executor_wait(stepper_executor_t *axis, TickType_t timeout_ticks);
+// Monotonic executor-local identity, independent of the controller transaction.
+esp_err_t stepper_executor_start_burst(stepper_executor_t *axis, int dir_level,
+    const uint32_t *period_us, size_t pulse_count, uint32_t *burst_ticket);
+esp_err_t stepper_executor_wait_burst(stepper_executor_t *axis, uint32_t burst_ticket, TickType_t timeout_ticks);
 // Successful stop forces STEP LOW and preserves EN; disable driver explicitly for cleanup.
 esp_err_t stepper_executor_stop(stepper_executor_t *axis);
 // ESP_OK proves EN HIGH isolation, even if best-effort RMT/STEP cleanup failed.

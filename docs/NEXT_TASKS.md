@@ -1,23 +1,30 @@
 # Character Dock 下一步任务
 
-更新时间：2026-10-07
+更新时间：2026-10-08
 
 当前 Desktop Protocol V0.2 implementation / core yaw E2E：**DONE**。57/57 tests、typecheck、build、diff-check PASS，最终限定 review NO BLOCKER；用户确认核心 yaw lifecycle 真机 E2E PASS。
 
-AS5600 yaw encoder standalone bring-up 与正式固件 yaw observer V1：**DONE**。Observer 软件 106/106 host tests、build、diff-check PASS；Hardware Observer Gate A/B/C/D 修复后均 PASS。硬件 wrap-around 未验证；observer 只读，不参与闭环或改变 Protocol V0.2、Stop、`position_valid`。
+AS5600 yaw encoder standalone bring-up 与正式固件 yaw observer V1：**DONE**。Observer 软件 106/106 host tests、build、diff-check PASS；Hardware Observer Gate A/B/C/D 修复后均 PASS。硬件 wrap-around 未验证；observer 继续只读，当前由 controller 消费 cache 实现反馈，observer 本身不作控制裁决。
 
 AS5600 observer V1 checkpoint 为 `f93bc27`。Yaw Startup Reference Semantics V1 已通过 119/119 host tests、ESP-IDF build 与 SR-1。Yaw Characterization V2 基于稳定 HEAD `f85e8ec` 完成 Energized Reference 的 12 笔数据采集，状态 **YC2_DATA_PASS**；observer 仍 READ-ONLY。
 
-## 当前主任务：Yaw Closed-loop Architecture V1
+## 当前主任务：Desktop / Action Engine feedback-gated yaw integration
 
 | 状态 | 任务 | 验收标准 |
 | --- | --- | --- |
 | DONE | Startup Reference Semantics V1 软件与 SR-1 | 119/119 host tests、build PASS；首次 target=0 建立 energized reference，同 session +45°完成400 pulses；SR1_PASS |
 | DONE | Yaw Characterization V2：Energized Reference | 12笔动作、A/B重复性、回零、方向差异与拟合数据归档；YC2_DATA_PASS，不输出校准参数 |
-| TODO | Yaw Closed-loop Architecture V1 | 设计只针对 yaw 的 observer feedback、有限修正、Stop/Fault 与 position validity 交互；先确定边界和软件测试方案，不追求产品级角度精度 |
-| TODO | Startup Reference Stop 边界真机验证 | 分别验证 reference commit 前、commit 后 STEP 授权前及 STEP 授权后的 Stop；单独规划并授权，不与 YC2 结果混为一谈 |
+| DONE | Yaw Closed-loop V1 架构与软件实现 | finite primary/verify/bounded correction/reverify；APP及冻结协议不变，不加入YC2 scale |
+| DONE | 闭环 deadline/ownership P1 软件修复 | 统一锁内 fresh clock 裁决 reference/burst/phase/completion；now>=deadline 原子取得 timeout/CLEANUP，旧worker不能继续推进；新增25项确定性回归 |
+| DONE | 闭环软件回归与 build | 194/194 host tests PASS；ESP-IDF v5.5.5 build PASS，bin 277,216 bytes；diff-check PASS，仅软件证据 |
+| DONE | P1 atomic deadline 修复最终只读 re-audit | PRE_HARDWARE_CL1_PASS；deadline与推进在同锁线性化，now>=deadline由timeout取得ownership |
+| DONE | CL1-HW-GATE-1 feedback-gated completion | 首次0 reference/feedback verify通过；+15 primary 133，measured14.766°、error+0.234°，completed/true、current_steps=133 |
+| DONE | CL1-HW-GATE-2 primary feedback verification | 首次0 feedback reference通过；+45 primary 400，measured45.176°、error−0.176°，completed/true、current_steps=400；无correction触发，状态NEEDS_REVIEW而非失败 |
+| TODO | Bounded correction hardware gate | 等待自然触发或单独设计验收；不得降低阈值、加入scale/offset或随机重复运动；Pre-PCB Freeze前关闭 |
+| TODO | Desktop / Action Engine integration | 让现有客户端和角色动作使用feedback-gated yaw生命周期；冻结Protocol V0.2不变，correction pending不阻塞集成 |
+| TODO | Feedback阶段 Stop/failure边界验收 | 分别规划reference、primary、verify、correction与reverify期间的Stop和故障响应 |
 
-当前 YC2 checkpoint 已收口。prototype 磁铁/AS5600 几何精修推迟至 PCB + 3D 产品结构阶段；不增加 global scale correction。没有 VM sense，24V掉电/恢复不能由现有软件确认；100 ms 仍为 provisional 值，hardware wrap 和产品精度校准未完成。
+稳定 HEAD 为 `eff8c38`；当前工作区含已验证但尚未提交的Closed-loop V1。软件、PRE_HARDWARE与feedback-gated completion硬件均PASS；bounded correction硬件仍PENDING。无VM sense，固件不能确认24V掉电/恢复；100ms及反馈阈值为prototype provisional值；hardware wrap和产品精度校准未完成。磁铁/AS5600几何精修推迟至PCB+3D阶段，不增加global scale correction。
 
 状态标记只使用：
 

@@ -65,6 +65,7 @@ void yaw_observer_state_update(yaw_observer_state_t *state, bool read_ok,
     state->previous_raw = snapshot->raw;
     state->previous_valid = true;
     snapshot->canonical_yaw_deg = -state->accumulated_raw_counts * (360.0 / 4096.0);
+    snapshot->canonical_yaw_counts = -state->accumulated_raw_counts;
     snapshot->last_good = (yaw_observer_reading_t) {
         .raw = snapshot->raw, .status = snapshot->status,
         .agc = snapshot->agc, .magnitude = snapshot->magnitude,

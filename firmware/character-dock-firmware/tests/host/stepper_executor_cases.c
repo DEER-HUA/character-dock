@@ -132,6 +132,20 @@ int main(int argc, char **argv)
     }
     assert(stepper_executor_enable(axis, true) == ESP_OK && levels[6] == 0);
     assert(stepper_executor_start(axis, 0, expected_periods, pulses) == ESP_OK && transmits == 1);
+    if (!strcmp(test, "old_burst") || !strcmp(test, "old_ticket")) {
+        const uint32_t first = (uint32_t)atomic_load(&axis->burst_sequence);
+        assert(!complete_burst(axis, first, pulses + 1)); // Host ISR does not request a yield.
+        assert(stepper_executor_wait_burst(axis, first, 0) == ESP_OK);
+        uint32_t second;
+        assert(stepper_executor_start_burst(axis, 0, expected_periods, pulses, &second) == ESP_OK && second > first);
+        assert(!complete_burst(axis, first, pulses + 1)); // Same pulse count, wrong immutable ticket.
+        assert(stepper_executor_state(axis) == STEPPER_EXECUTOR_RUNNING);
+        assert(stepper_executor_wait_burst(axis, first, 0) == ESP_ERR_INVALID_ARG);
+        assert(stepper_executor_wait_burst(axis, second, 0) == ESP_ERR_TIMEOUT);
+        complete_burst(axis, second, pulses + 1);
+        assert(stepper_executor_wait_burst(axis, second, 0) == ESP_OK);
+        puts("OK"); return 0;
+    }
     if (!strcmp(test, "disable_fail") || !strcmp(test, "en_fail") || !strcmp(test, "step_cleanup_fail")) {
         fail_disable = true; expect_isolation = true; fail_en = !strcmp(test, "en_fail");
         fail_step_cleanup = !strcmp(test, "step_cleanup_fail");

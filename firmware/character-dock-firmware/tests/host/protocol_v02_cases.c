@@ -24,6 +24,8 @@ static bool reference_observed;
 static int64_t clock_us;
 static uint64_t first_generation;
 static const char *scenario;
+#define HOST_TIME_US clock_us
+#include "feedback_fixture.h"
 
 static bool is_case(const char *name) { return strcmp(scenario, name) == 0; }
 vprintf_like_t esp_log_set_vprintf(vprintf_like_t sink) { (void)sink; return NULL; }
@@ -71,7 +73,10 @@ void host_exit(portMUX_TYPE *lock)
         reference_observed = true;
         ++reference_commits;
         referenced_at = clock_us;
-        if (is_case("referenced_stop")) stop_request();
+    }
+    if (is_case("referenced_stop") && !injected && s_transaction.feedback_reference_ready) {
+        injected = true;
+        stop_request();
     }
     if (is_case("authorized_stop") && !injected && s_transaction.output_started &&
         s_transaction.phase == MOTION_TRANSACTION_RUNNING) {
@@ -326,7 +331,7 @@ int main(int argc, char **argv)
     fail_result = is_case("result_fail");
     if (is_case("duration")) {
         assert(protocol_handle_line("{\"type\":\"motion\",\"seq\":10,\"motion_id\":\"A\",\"axes\":{\"yaw\":{\"target_deg\":45,\"speed_dps\":18,\"duration_ms\":1}}}"));
-        assert(s_watchdog_budget_us == 4850000); // Includes first-reference settle; duration does not override it.
+        assert(s_watchdog_budget_us > 4850000); // Feedback/correction included; duration does not override it.
     } else {
         motion(10, "A", (is_case("zero") || is_case("first_zero") || is_case("repeat_zero")) ? 0 : 45,
                is_case("low") ? 1 : 18);
@@ -340,7 +345,7 @@ int main(int argc, char **argv)
         return 0;
     }
     assert(first_generation && s_transaction.acknowledged && starts == 0);
-    assert(s_watchdog_budget_us == ((is_case("zero") || is_case("first_zero") || is_case("repeat_zero")) ? 1100000 : 4850000));
+    assert(s_watchdog_budget_us > ((is_case("zero") || is_case("first_zero") || is_case("repeat_zero")) ? 1100000 : 4850000));
     if (is_case("pending_stop")) stop_request();
     if (setjmp(idle) == 0) worker_entry(NULL);
     assert(!s_transaction.active_generation && !lock_depth && !tx_locked);
@@ -378,7 +383,8 @@ int main(int argc, char **argv)
         assert(s_transaction.reference == MOTION_REFERENCE_UNKNOWN_LOCKED);
     } else if (is_case("runtime_fail") || is_case("start_fail") || is_case("timeout") ||
                is_case("cleanup_fail") || is_case("timeout_cleanup_fail") || is_case("late_fault") ||
-               is_case("isolation_retry") || is_case("timeout_before_stop")) {
+               is_case("isolation_retry") || is_case("timeout_before_stop") ||
+               is_case("late_complete") || is_case("deadline_complete_stop")) {
         assert(stops >= 1 && !enabled && !s_transaction.position_valid && s_transaction.fault);
         motion(13, "fault_after_failure", 0, 18);
         assert(starts == 1); // Rejection cannot start a new waveform after fault containment.

@@ -1,8 +1,31 @@
 # Character Dock 项目状态
 
-更新时间：2026-10-07
+更新时间：2026-10-08
 
-## 当前 checkpoint：Yaw Characterization V2 — Energized Reference
+## 当前工作区：Yaw Closed-loop V1（软件与feedback-gated completion硬件通过）
+
+- 稳定 HEAD：`eff8c38`；本节描述其上的未提交工作区，不代表新的稳定提交。环境仍为 ESP-IDF v5.5.5、esp32s3、16MB Flash，未新增第三方依赖。
+- 已实现：finite RMT primary → fresh/stable endpoint verify → 必要时 bounded correction → fresh/stable reverify → 唯一 `motion_result`。不做连续 PID 或 YC2 比例补偿；APP 和冻结 Protocol V0.1/V0.2 文件、字段、枚举均未修改。
+- `yaw_feedback` 只消费 observer cached snapshot，不访问 I2C/GPIO/RMT、不创建任务。observer 仍 READ-ONLY，方向、unwrap、采样及 boot diagnostic reference 未变；仅追加来自现有累计状态的 signed unwrapped count。复用既有单调 `sample_counter`，不重复增加序号。
+- controller reference commit 后、任何 STEP 前捕获 barrier S；丢弃 S+1，候选窗口从 S+2 开始。feedback zero 为稳定窗口 integer unwrapped count 中位数，与 observer boot diagnostic zero 隔离，session 内不自动重建。
+- prototype provisional 规则：sample age ≤150 ms；3 个不同序号且时间递增的样本、跨度 ≥100 ms、P-P ≤2 counts；每阶段等待 ≤500 ms。窗口在 unwrapped count 域计算，重复 cache 不计数。
+- 首次 target=0 仍 enable →100 ms settle→controller reference→feedback reference→0 STEP→verified completed；若零步数验证失败，不改为首次纠偏运动。已有 reference 的 zero-delta 必须 verify，可对漂移做有限修正。
+- correction 采用理论 `round(error_deg×3200/360)`，不使用 YC2 scale。成功带 ≤0.5°，触发 >0.6°，中间带允许一次额外窗口；单 burst ≤18 pulses、总计 ≤44、最多3 bursts、最少2 pulses、最多一次方向反转；未进入成功带时改善需 ≥2 counts。速度不超过请求或候选9 dps；不能表示则拒绝，不暗中提速。以上不是产品精度或最终参数。
+- `current_steps` 只在最终 verified success 提交 nominal target；独立 `actuator_step_ledger` 记录已完整完成/reap 的 signed primary/correction pulses。截断 burst 不估算剩余或已发数量；UNKNOWN 时 ledger 仅供诊断。
+- Stop ACK 与 wire contract 不变。feedback reference 未完成、或本 transaction 曾授权任何 STEP 时 Stop →stopped/false、UNKNOWN_LOCKED；完整 reference 下未授权 STEP 且最近 verified 位置仍健康时可 stopped/true。成功 Stop 保持 EN；不自动 reference、home 或 release。completion/Stop/timeout 仍由同一 generation/ownership 裁决。
+- 普通 feedback failure →failed/device_fault/false、UNKNOWN_LOCKED，保留内部细分原因，不锁存 executor hard FAULT；executor/GPIO/RMT 或 cleanup failure 则走既有 hard FAULT / EN HIGH isolation。总 deadline 从 ACK 成功开始一次性计算，覆盖 settle、reference、primary、所有窗口与 correction，不随 burst 续期；RMT 完成本身不能越过 verify 或 deadline。
+- pre-hardware audit 的 P1 deadline race 已完成软件修复：`yaw_advance_locked` 在同一 `s_lock` 内验证 generation/ownership、读取 monotonic now 并裁决状态推进；`now >= absolute_deadline` 当场提交 timeout/CLEANUP ownership，禁止 reference、STEP/burst 授权、phase advance 或 verified completion。worker 在锁外执行既有 EN HIGH isolation，唯一 failed/execution_timeout/false；Stop 已先绑定时仍由 Stop 获胜。锁外 preliminary check 不再构成推进授权。
+- 软件验证：**194/194 host tests PASS**（原169项及新增25项确定性 deadline regression）；`idf.py build` **PASS / Project build complete.**，bin `0x43ae0` = **277,216 bytes**（270.72 KiB），1 MiB app partition 约74%空闲；`git diff --check` PASS。测试调用 production helper/worker/executor，以 host clock、sensor 和硬件 shim 注入时序。新增覆盖 completion、primary、correction #1/#2、controller reference commit 的锁前跨 deadline，以及9类推进点的 exact boundary / deadline前1 us与 timeout后 late worker无副作用。
+- 状态：**SOFTWARE PASS / PRE_HARDWARE PASS / FEEDBACK-GATED COMPLETION HW PASS / BOUNDED CORRECTION HW PENDING**。P1 atomic deadline blocker CLOSED。APP和Protocol V0.1/V0.2保持不变。
+- CL1_HW1真机记录：新boot UNREFERENCED、EN HIGH、STEP LOW。首次target=0建立controller reference及feedback reference，feedback_zero_count=25，measured=0、error=0，0 STEP production path，唯一completed/position_valid=true。同session +15 primary=133 pulses、160pps/18dps，feedback measured=14.766°、error=+0.234°，correction_bursts=0，completed/true，nominal current_steps=133。
+- CL1_HW2真机记录：新session首次target=0 reference成功、feedback_zero_count=3、measured=0、completed/true。同session +45 primary=400 pulses，feedback measured=45.176°、error=−0.176°，correction_bursts=0，completed/true，nominal current_steps=400。
+- 两笔primary均自然进入±0.5° prototype success band。真实证明流程为target → primary STEP → AS5600 fresh feedback verify → verify通过后completed；RMT结束本身不再代表成功。Production未执行不必要的correction。Correction/reverify虽有host coverage，尚无真机自然触发证据；CL1_HW2_NEEDS_REVIEW不是硬件失败。不得为触发测试降低阈值、加入scale/offset或随机重复运动；Correction HW Gate保留后续验收，Pre-PCB Freeze前关闭。
+- 本轮硬件观察：两次均测得VM-GND约24V；feedback健康、协议terminal唯一，无I2C error、timeout、fault、panic/assert/WDT或reset。用户确认动作方向/运行正常且未触碰机构。hardware wrap仍 NOT VERIFIED。真机运行行为由两个Gate逐笔记录，日志未暴露的窗口计数、age、P-P及pulse ledger不得推定。
+- 已知限制：没有 VM sense；prototype 磁铁安装未校准；150/100/500 ms 与成功带只是候选值；反馈中断后的 continuity 不自动恢复可信 session；primary 中途传感器失效在 endpoint 才检测；单轴、无 homing/多轴/负载/长期可靠性保证。callback 隔离依赖当前同核单 worker、queue depth=1 和完整 reap，未来不能直接改成多 owner 或排队执行。EN isolation 永久失败仍隔离在 CLEANUP，不能承诺有限时间内交付终态。
+- 下一步主线：Desktop / Action Engine integration with feedback-gated yaw motion。Correction HW pending继续跟踪但不阻塞APP/Action集成。prototype阈值不是产品最终参数；无VM sense；磁铁/AS5600几何精修推迟至PCB+3D阶段；不承诺产品级角度精度，不做YC2 scale correction。
+- 当前禁止：修改冻结协议/APP、PID/global scale correction、三轴/homing/TMC UART、未经授权的硬件动作、commit/push。
+
+## 已完成历史 checkpoint：Yaw Characterization V2 — Energized Reference
 
 - 结果：**YC2_DATA_PASS**。采集对象为 committed HEAD `f85e8ec`，Startup Reference Semantics V1 已 SR1_PASS；单一 boot/session、VM-GND 实测24V、18 dps。observer READ-ONLY；全程 continuity=1、MD=1/ML=0/MH=0，无 I2C error/fault/reset/panic/assert/WDT。用户确认全程未触碰机构。hardware wrap 仍 **NOT VERIFIED**。
 - Boot baseline：RAW=3410、observer diagnostic yaw=0°。首次 target=0 建立 energized controller reference R：RAW=3439、diagnostic yaw=-2.55°。boot→R 约29 RAW counts，记录为本次励磁相关位移；方向/幅度不是可复用的常数，不是 calibration 数据。

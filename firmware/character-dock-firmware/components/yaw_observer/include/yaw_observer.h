@@ -33,6 +33,7 @@ typedef struct {
     uint8_t agc;
     uint16_t magnitude;
     double canonical_yaw_deg; // Observer-only reference, never the controller's zero.
+    int64_t canonical_yaw_counts; // Same existing accumulation, positive yaw sign, no new reference.
     uint64_t sample_counter;  // Number of good angle samples.
     int64_t sample_time_us;   // Monotonic timestamp of the last good sample.
     int64_t attempt_time_us;

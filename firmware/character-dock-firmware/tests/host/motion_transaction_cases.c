@@ -14,6 +14,7 @@ static uint64_t begin(motion_transaction_state_t *state, int32_t target)
         assert(motion_transaction_mark_arming(state, generation));
         assert(motion_transaction_commit_reference(state, generation));
     }
+    if (!state->feedback_reference_ready) assert(motion_transaction_commit_feedback_reference(state, generation));
     return generation;
 }
 
@@ -23,7 +24,10 @@ static void complete(motion_transaction_state_t *state, uint64_t generation)
         assert(motion_transaction_mark_arming(state, generation));
         assert(motion_transaction_commit_reference(state, generation));
     }
+    if (!state->feedback_reference_ready) assert(motion_transaction_commit_feedback_reference(state, generation));
     assert(motion_transaction_mark_running(state, generation));
+    assert(motion_transaction_reap_burst(state, generation, state->burst_sequence));
+    assert(motion_transaction_verify_endpoint(state, generation));
     assert(motion_transaction_claim_cleanup(state, generation));
     assert(motion_transaction_finish(state, generation, MOTION_TRANSACTION_COMPLETE));
 }

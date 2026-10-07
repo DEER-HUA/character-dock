@@ -82,11 +82,13 @@ class MotionWorkerTests(unittest.TestCase):
         cls.exe = build / ("worker.exe" if os.name == "nt" else "worker")
         component = FIRMWARE / "components/motion_controller"
         includes = [build / "stubs", component, component / "include",
+                    FIRMWARE / "components/yaw_feedback/include", FIRMWARE / "components/yaw_observer/include",
                     FIRMWARE / "components/protocol/include", FIRMWARE / "components/stepper_executor/include"]
         subprocess.run([cc, "-std=c11", "-Wall", "-Wextra",
                         *json.loads(os.environ.get("HOST_CFLAGS_JSON", "[]")),
                         *[f"-I{path}" for path in includes],
                         str(component / "motion_transaction.c"),
+                        str(FIRMWARE / "components/yaw_feedback/yaw_feedback.c"),
                         str(FIRMWARE / "components/stepper_executor/stepper_profile.c"),
                         str(Path(__file__).with_name("motion_worker_cases.c")),
                         "-o", str(cls.exe),

@@ -20,6 +20,8 @@ static bool injected_b;
 static uint64_t a_generation;
 static stepper_executor_state_t executor_state = STEPPER_EXECUTOR_READY;
 static int64_t now_us;
+#define HOST_TIME_US now_us
+#include "feedback_fixture.h"
 
 static protocol_accept_result_t submit(const protocol_yaw_motion_t *motion)
 {

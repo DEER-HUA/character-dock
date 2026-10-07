@@ -1,5 +1,6 @@
 #include "motion_controller.h"
 #include "motion_transaction.h"
+#include "yaw_feedback.h"
 
 #include <math.h>
 #include <stdint.h>
@@ -26,10 +27,44 @@ static protocol_yaw_motion_t s_request;
 static int32_t s_delta_steps;
 static int64_t s_watchdog_budget_us;
 static int64_t s_deadline_us;
+static yaw_feedback_reference_t s_feedback;
+static yaw_feedback_reason_t s_feedback_failure;
 
 static double yaw_pps(double speed_dps)
 {
     return speed_dps * ((double)YAW_PULSES_PER_REV / 360.0);
+}
+
+typedef enum {
+    YAW_ADVANCE_ARM, YAW_ADVANCE_REFERENCE, YAW_ADVANCE_FEEDBACK_REFERENCE,
+    YAW_ADVANCE_VERIFY, YAW_ADVANCE_BURST, YAW_ADVANCE_COMPLETE,
+    YAW_ADVANCE_PHASE, YAW_ADVANCE_FEEDBACK_FAILURE,
+} yaw_advance_t;
+
+// Caller holds s_lock. Clock, timeout ownership and the authorized transition
+// share one linearization point; all hardware/cleanup/TX stays outside this lock.
+static uint32_t yaw_advance_locked(uint64_t generation, yaw_advance_t advance, int32_t steps)
+{
+    if (!motion_transaction_matches(&s_transaction, generation) || !s_transaction.acknowledged ||
+        (s_transaction.phase != MOTION_TRANSACTION_PENDING && s_transaction.phase != MOTION_TRANSACTION_RUNNING) ||
+        motion_transaction_stop_requested(&s_transaction, generation)) return 0;
+    if (esp_timer_get_time() >= s_deadline_us) {
+        motion_transaction_claim_timeout(&s_transaction, generation);
+        return 0;
+    }
+    switch (advance) {
+    case YAW_ADVANCE_ARM: return motion_transaction_mark_arming(&s_transaction, generation);
+    case YAW_ADVANCE_REFERENCE: return motion_transaction_commit_reference(&s_transaction, generation);
+    case YAW_ADVANCE_FEEDBACK_REFERENCE: return motion_transaction_commit_feedback_reference(&s_transaction, generation);
+    case YAW_ADVANCE_VERIFY: return motion_transaction_verify_endpoint(&s_transaction, generation);
+    case YAW_ADVANCE_BURST: return motion_transaction_authorize_burst(&s_transaction, generation, steps);
+    case YAW_ADVANCE_COMPLETE:
+        return motion_transaction_claim_completion(&s_transaction, generation) &&
+               motion_transaction_finish(&s_transaction, generation, MOTION_TRANSACTION_COMPLETE);
+    case YAW_ADVANCE_FEEDBACK_FAILURE: return motion_transaction_claim_cleanup(&s_transaction, generation);
+    case YAW_ADVANCE_PHASE: return 1;
+    default: return 0;
+    }
 }
 
 static bool yaw_claim_cleanup(uint64_t generation)
@@ -43,7 +78,12 @@ static bool yaw_claim_cleanup(uint64_t generation)
 static motion_transaction_timeout_claim_t yaw_claim_timeout(uint64_t generation)
 {
     portENTER_CRITICAL(&s_lock);
-    const motion_transaction_timeout_claim_t claimed = motion_transaction_claim_timeout(&s_transaction, generation);
+    yaw_advance_locked(generation, YAW_ADVANCE_PHASE, 0);
+    const motion_transaction_timeout_claim_t claimed =
+        motion_transaction_matches(&s_transaction, generation) && s_transaction.timeout_committed
+            ? MOTION_TRANSACTION_TIMEOUT_CLAIMED :
+        motion_transaction_stop_requested(&s_transaction, generation)
+            ? MOTION_TRANSACTION_TIMEOUT_STOP_WON : MOTION_TRANSACTION_TIMEOUT_UNAVAILABLE;
     portEXIT_CRITICAL(&s_lock);
     return claimed;
 }
@@ -52,16 +92,17 @@ static bool yaw_finish(uint64_t generation, motion_transaction_result_t result, 
 {
     protocol_motion_result_t terminal = {0};
     portENTER_CRITICAL(&s_lock);
-    const bool may_finish = (!s_transaction.timeout_committed || failure == PROTOCOL_FAILURE_EXECUTION_TIMEOUT) &&
-                            (result != MOTION_TRANSACTION_COMPLETE ||
-                             motion_transaction_claim_completion(&s_transaction, generation));
-    const bool finished = may_finish && motion_transaction_finish(&s_transaction, generation, result);
+    const bool finished = result == MOTION_TRANSACTION_COMPLETE
+        ? yaw_advance_locked(generation, YAW_ADVANCE_COMPLETE, 0) != 0
+        : (!s_transaction.timeout_committed || failure == PROTOCOL_FAILURE_EXECUTION_TIMEOUT) &&
+          motion_transaction_finish(&s_transaction, generation, result);
     const int32_t current_steps = s_transaction.current_steps;
     if (finished) {
         terminal.seq = s_request.seq;
         memcpy(terminal.motion_id, s_request.motion_id, sizeof(terminal.motion_id));
         terminal.outcome = result == MOTION_TRANSACTION_COMPLETE ? PROTOCOL_MOTION_COMPLETED :
-                           result == MOTION_TRANSACTION_FAULT ? PROTOCOL_MOTION_FAILED : PROTOCOL_MOTION_STOPPED;
+                            (result == MOTION_TRANSACTION_FAULT || result == MOTION_TRANSACTION_FEEDBACK_FAILED)
+                                ? PROTOCOL_MOTION_FAILED : PROTOCOL_MOTION_STOPPED;
         terminal.failure = failure;
         terminal.position_valid = s_transaction.position_valid;
     }
@@ -71,7 +112,7 @@ static bool yaw_finish(uint64_t generation, motion_transaction_result_t result, 
         ESP_LOGE(TAG, "motion_result TX failed; terminal is not replayed");
     }
     if (finished && result == MOTION_TRANSACTION_COMPLETE) {
-        ESP_LOGI(TAG, "yaw transaction complete; generation=%llu session position=%ld steps (open-loop estimate)",
+        ESP_LOGI(TAG, "yaw transaction complete; generation=%llu verified nominal target=%ld steps",
                  (unsigned long long)generation, (long)current_steps);
     }
     return finished;
@@ -110,8 +151,20 @@ static bool yaw_fault(uint64_t generation, esp_err_t err, protocol_failure_t fai
 
 static bool yaw_stop(uint64_t generation, bool running)
 {
+    yaw_observer_snapshot_t sample;
+    const bool feedback_healthy = s_feedback.established && yaw_observer_get_snapshot(&sample) &&
+        yaw_feedback_health(&sample, esp_timer_get_time()) == YAW_FEEDBACK_OK;
     // This claim also guards hardware side effects; stale cleanup never touches a new RMT job.
     if (!yaw_claim_cleanup(generation)) return false;
+    const double last_nominal_yaw = (double)s_transaction.current_steps * 360.0 / YAW_PULSES_PER_REV;
+    const bool last_position_healthy = feedback_healthy &&
+        fabs(yaw_feedback_degrees(&s_feedback, sample.canonical_yaw_counts) - last_nominal_yaw) <= YAW_FEEDBACK_SUCCESS_DEG;
+    if (!running && !last_position_healthy) {
+        portENTER_CRITICAL(&s_lock);
+        s_transaction.reference = MOTION_REFERENCE_UNKNOWN_LOCKED;
+        s_transaction.position_valid = false;
+        portEXIT_CRITICAL(&s_lock);
+    }
     const esp_err_t err = stepper_executor_stop(s_yaw);
     if (err != ESP_OK) {
         yaw_cleanup_fault(generation, err, PROTOCOL_FAILURE_DEVICE_FAULT);
@@ -129,23 +182,61 @@ static bool yaw_stop(uint64_t generation, bool running)
     return true;
 }
 
+static bool yaw_feedback_fail(uint64_t generation, yaw_feedback_reason_t reason)
+{
+    portENTER_CRITICAL(&s_lock);
+    const bool claimed = yaw_advance_locked(generation, YAW_ADVANCE_FEEDBACK_FAILURE, 0) != 0;
+    portEXIT_CRITICAL(&s_lock);
+    if (!claimed) return false;
+    const esp_err_t err = stepper_executor_stop(s_yaw);
+    if (err != ESP_OK) {
+        yaw_cleanup_fault(generation, err, PROTOCOL_FAILURE_DEVICE_FAULT);
+    } else {
+        s_feedback_failure = reason;
+        ESP_LOGW(TAG, "%s%s; position UNKNOWN; no executor fault latch",
+                 s_feedback.established ? "" : "feedback_reference_failed: ", yaw_feedback_reason_name(reason));
+        yaw_finish(generation, MOTION_TRANSACTION_FEEDBACK_FAILED, PROTOCOL_FAILURE_DEVICE_FAULT);
+    }
+    return true;
+}
+
+static void yaw_begin_window(yaw_feedback_window_t *window)
+{
+    yaw_observer_snapshot_t sample = {0};
+    yaw_observer_get_snapshot(&sample);
+    yaw_feedback_window_begin(window, sample.sample_counter, esp_timer_get_time());
+}
+
+typedef enum { YAW_REFERENCE_WAIT, YAW_PRIMARY_START, YAW_BURST_WAIT, YAW_VERIFY_WAIT, YAW_CORRECTION_START } yaw_run_phase_t;
+
 static void yaw_run_transaction(uint64_t generation, const protocol_yaw_motion_t *request,
                                 int32_t delta_steps, int64_t deadline_us)
 {
-    const size_t pulses = (size_t)(delta_steps < 0 ? -delta_steps : delta_steps);
-    bool running = false;
     bool arming = false;
     int64_t settle_deadline_us = 0;
-    bool completed = false;
     esp_err_t runtime_error = ESP_OK;
+    yaw_run_phase_t phase = s_feedback.established ? YAW_PRIMARY_START : YAW_REFERENCE_WAIT;
+    yaw_feedback_window_t window = {0};
+    bool window_started = false;
+    yaw_feedback_correction_t correction = {0};
+    yaw_feedback_reason_t feedback_error = YAW_FEEDBACK_OK;
+    uint32_t burst = 0, executor_ticket = 0;
+    int32_t burst_steps = delta_steps;
     for (;;) {
         portENTER_CRITICAL(&s_lock);
         const bool owned = motion_transaction_matches(&s_transaction, generation);
         const bool stopped = motion_transaction_stop_requested(&s_transaction, generation);
         const bool reply_pending = owned && s_transaction.stop_replies_pending != 0;
         const bool referenced = s_transaction.reference == MOTION_REFERENCE_REFERENCED;
+        const bool any_step_started = s_transaction.output_started;
+        const bool timeout_owned = owned && s_transaction.timeout_committed &&
+                                   s_transaction.phase == MOTION_TRANSACTION_CLEANUP;
         portEXIT_CRITICAL(&s_lock);
         if (!owned) return;
+        if (timeout_owned) {
+            yaw_cleanup_fault(generation, ESP_ERR_TIMEOUT, PROTOCOL_FAILURE_EXECUTION_TIMEOUT);
+            return;
+        }
         // Stop owns cancellation immediately, but its ACK must precede executor cleanup/result.
         if (reply_pending) {
             vTaskDelay(1);
@@ -156,19 +247,19 @@ static void yaw_run_transaction(uint64_t generation, const protocol_yaw_motion_t
             continue;
         }
         if (stopped) {
-            if (yaw_stop(generation, running)) return;
+            if (yaw_stop(generation, any_step_started)) return;
             continue;
         }
-        if (completed) {
-            if (yaw_finish(generation, MOTION_TRANSACTION_COMPLETE, PROTOCOL_FAILURE_NONE)) return;
-            continue; // A Stop bound before the atomic completion commit; consume it next iteration.
-        }
         if (esp_timer_get_time() >= deadline_us) {
-            if (running) {
-                // Reap a terminal that may have occurred while this worker was not scheduled.
-                const esp_err_t terminal = stepper_executor_wait(s_yaw, 0);
-                if (terminal == ESP_OK) { completed = true; continue; }
-                if (terminal != ESP_ERR_TIMEOUT) { runtime_error = terminal; continue; }
+            if (phase == YAW_BURST_WAIT) {
+                const esp_err_t terminal = stepper_executor_wait_burst(s_yaw, executor_ticket, 0);
+                if (terminal == ESP_OK) {
+                    portENTER_CRITICAL(&s_lock);
+                    motion_transaction_reap_burst(&s_transaction, generation, burst);
+                    portEXIT_CRITICAL(&s_lock);
+                    // Pulse completion alone cannot bypass the feedback deadline.
+                }
+                if (terminal != ESP_OK && terminal != ESP_ERR_TIMEOUT) { runtime_error = terminal; continue; }
             }
             const motion_transaction_timeout_claim_t claimed = yaw_claim_timeout(generation);
             if (claimed == MOTION_TRANSACTION_TIMEOUT_STOP_WON) continue;
@@ -180,7 +271,7 @@ static void yaw_run_transaction(uint64_t generation, const protocol_yaw_motion_t
         if (!referenced) {
             if (!arming) {
                 portENTER_CRITICAL(&s_lock);
-                const bool may_arm = motion_transaction_mark_arming(&s_transaction, generation);
+                const bool may_arm = yaw_advance_locked(generation, YAW_ADVANCE_ARM, 0) != 0;
                 portEXIT_CRITICAL(&s_lock);
                 if (!may_arm) continue;
                 arming = true;
@@ -188,7 +279,7 @@ static void yaw_run_transaction(uint64_t generation, const protocol_yaw_motion_t
                 settle_deadline_us = esp_timer_get_time() + (int64_t)YAW_ENABLE_SETTLE_MS * 1000;
             } else if (esp_timer_get_time() >= settle_deadline_us) {
                 portENTER_CRITICAL(&s_lock);
-                const bool committed = motion_transaction_commit_reference(&s_transaction, generation);
+                const bool committed = yaw_advance_locked(generation, YAW_ADVANCE_REFERENCE, 0) != 0;
                 portEXIT_CRITICAL(&s_lock);
                 if (committed) {
                     ESP_LOGI(TAG, "yaw open-loop reference committed; generation=%llu current_steps=0 after %d ms enable settle; external VM required, not verified",
@@ -199,28 +290,98 @@ static void yaw_run_transaction(uint64_t generation, const protocol_yaw_motion_t
             }
             continue; // Reference commit and STEP authorization are distinct cancellation boundaries.
         }
-        if (pulses == 0) {
-            if (yaw_finish(generation, MOTION_TRANSACTION_COMPLETE, PROTOCOL_FAILURE_NONE)) return;
+        if (feedback_error != YAW_FEEDBACK_OK) {
+            if (yaw_feedback_fail(generation, feedback_error)) return;
             continue;
         }
-        if (!running) {
+        if (phase == YAW_REFERENCE_WAIT || phase == YAW_VERIFY_WAIT) {
+            if (!window_started) { yaw_begin_window(&window); window_started = true; }
+            yaw_observer_snapshot_t sample = {0};
+            yaw_observer_get_snapshot(&sample);
+            int64_t median = 0;
+            const yaw_feedback_reason_t measured = yaw_feedback_window_push(&window, &sample, esp_timer_get_time(), &median);
+            if (measured == YAW_FEEDBACK_WAIT) { vTaskDelay(1); continue; }
+            if (measured != YAW_FEEDBACK_OK) { feedback_error = measured; continue; }
+            window_started = false;
+            if (phase == YAW_REFERENCE_WAIT) {
+                portENTER_CRITICAL(&s_lock);
+                const bool committed = yaw_advance_locked(generation, YAW_ADVANCE_FEEDBACK_REFERENCE, 0) != 0;
+                if (committed) {
+                    s_feedback = (yaw_feedback_reference_t) { .established = true, .zero_count = median };
+                    phase = YAW_PRIMARY_START;
+                }
+                portEXIT_CRITICAL(&s_lock);
+                if (!committed) continue;
+                ESP_LOGI(TAG, "feedback reference committed; count=%lld; observer boot reference unchanged", (long long)median);
+                continue;
+            }
+            const double yaw = yaw_feedback_degrees(&s_feedback, median);
+            const double error = request->target_deg - yaw;
+            const yaw_feedback_decision_t decision = yaw_feedback_decide(&correction, error, &burst_steps);
+            ESP_LOGI(TAG, "yaw verify: measured=%.3f target=%.3f error=%.3f correction_bursts=%u",
+                     yaw, request->target_deg, error, correction.bursts);
+            if (decision == YAW_FEEDBACK_SUCCESS) {
+                portENTER_CRITICAL(&s_lock);
+                const bool verified = yaw_advance_locked(generation, YAW_ADVANCE_VERIFY, 0) != 0;
+                portEXIT_CRITICAL(&s_lock);
+                if (verified && yaw_finish(generation, MOTION_TRANSACTION_COMPLETE, PROTOCOL_FAILURE_NONE)) return;
+            } else if (decision == YAW_FEEDBACK_CORRECT) {
+                if (arming && delta_steps == 0) feedback_error = YAW_FEEDBACK_NOT_CONVERGED;
+                else {
+                    portENTER_CRITICAL(&s_lock);
+                    if (yaw_advance_locked(generation, YAW_ADVANCE_PHASE, 0)) phase = YAW_CORRECTION_START;
+                    portEXIT_CRITICAL(&s_lock);
+                }
+            } else if (decision == YAW_FEEDBACK_FAIL) {
+                feedback_error = YAW_FEEDBACK_NOT_CONVERGED;
+            }
+            continue;
+        }
+        if (phase == YAW_PRIMARY_START || phase == YAW_CORRECTION_START) {
+            yaw_observer_snapshot_t sample = {0};
+            yaw_observer_get_snapshot(&sample);
+            feedback_error = yaw_feedback_health(&sample, esp_timer_get_time());
+            if (feedback_error != YAW_FEEDBACK_OK) continue;
+            if (phase == YAW_PRIMARY_START && delta_steps == 0) {
+                portENTER_CRITICAL(&s_lock);
+                if (yaw_advance_locked(generation, YAW_ADVANCE_PHASE, 0)) phase = YAW_VERIFY_WAIT;
+                portEXIT_CRITICAL(&s_lock);
+                continue;
+            }
+            const size_t pulses = (size_t)(burst_steps < 0 ? -burst_steps : burst_steps);
+            if (phase == YAW_CORRECTION_START) {
+                uint64_t waveform;
+                runtime_error = stepper_executor_build_profile(pulses, yaw_pps(fmin(request->speed_dps, YAW_FEEDBACK_CORRECTION_DPS)),
+                    YAW_START_PPS, YAW_MAX_RAMP_PULSES, s_periods, MOTION_CONTROLLER_MAX_PULSES, &waveform);
+                if (runtime_error != ESP_OK) continue;
+            }
             portENTER_CRITICAL(&s_lock);
-            const bool may_run = motion_transaction_mark_running(&s_transaction, generation);
+            burst = yaw_advance_locked(generation, YAW_ADVANCE_BURST, burst_steps);
+            if (burst) phase = YAW_BURST_WAIT;
             portEXIT_CRITICAL(&s_lock);
-            if (!may_run) continue;
-            running = true; // Conservative position validity if enable/start subsequently fails.
+            if (!burst) continue;
             runtime_error = arming ? ESP_OK : stepper_executor_enable(s_yaw, true);
             if (runtime_error == ESP_OK) {
-                runtime_error = stepper_executor_start(s_yaw, delta_steps > 0 ? 0 : 1, s_periods, pulses);
+                runtime_error = stepper_executor_start_burst(s_yaw, burst_steps > 0 ? 0 : 1, s_periods, pulses, &executor_ticket);
             }
             if (runtime_error == ESP_OK) {
                 ESP_LOGI(TAG, "yaw motion active: generation=%llu id=%s delta=%ld (%s yaw) requested=%.3f pps",
-                         (unsigned long long)generation, request->motion_id, (long)delta_steps,
-                         delta_steps > 0 ? "positive" : "negative", yaw_pps(request->speed_dps));
+                          (unsigned long long)generation, request->motion_id, (long)burst_steps,
+                          burst_steps > 0 ? "positive" : "negative", yaw_pps(request->speed_dps));
             }
         } else {
-            const esp_err_t err = stepper_executor_wait(s_yaw, pdMS_TO_TICKS(10) + 1);
-            completed = err == ESP_OK;
+            const esp_err_t err = stepper_executor_wait_burst(s_yaw, executor_ticket, pdMS_TO_TICKS(10) + 1);
+            if (err == ESP_OK) {
+                portENTER_CRITICAL(&s_lock);
+                const bool reaped = motion_transaction_reap_burst(&s_transaction, generation, burst);
+                const bool may_verify = reaped && yaw_advance_locked(generation, YAW_ADVANCE_PHASE, 0);
+                if (may_verify) phase = YAW_VERIFY_WAIT;
+                portEXIT_CRITICAL(&s_lock);
+                if (!reaped) return;
+                if (!may_verify) continue;
+                yaw_begin_window(&window);
+                window_started = true;
+            }
             if (err != ESP_OK && err != ESP_ERR_TIMEOUT) runtime_error = err;
         }
     }
@@ -254,6 +415,8 @@ esp_err_t motion_controller_init(const stepper_executor_config_t *yaw_config)
     if (err != ESP_OK) return err;
     // Boot cannot establish an energized reference; the first accepted motion arms it.
     motion_transaction_init(&s_transaction);
+    s_feedback = (yaw_feedback_reference_t) {0};
+    s_feedback_failure = YAW_FEEDBACK_OK;
     if (xTaskCreatePinnedToCore(yaw_worker, "yaw_motion", 4096, NULL,
                                 tskIDLE_PRIORITY + 1, &s_task, xPortGetCoreID()) != pdPASS) {
         stepper_executor_enable(s_yaw, false);
@@ -308,14 +471,23 @@ protocol_accept_result_t motion_controller_request_yaw(const protocol_yaw_motion
     uint64_t waveform_us = 0;
     const esp_err_t profile_err = stepper_executor_build_profile(pulses, yaw_pps(motion->speed_dps),
         YAW_START_PPS, YAW_MAX_RAMP_PULSES, s_periods, MOTION_CONTROLLER_MAX_PULSES, &waveform_us);
-    if (profile_err != ESP_OK) {
+    uint32_t correction_periods[YAW_FEEDBACK_TOTAL_PULSES];
+    uint64_t correction_us = 0;
+    const esp_err_t correction_err = stepper_executor_build_profile(YAW_FEEDBACK_TOTAL_PULSES,
+        yaw_pps(fmin(motion->speed_dps, YAW_FEEDBACK_CORRECTION_DPS)), YAW_START_PPS, 0,
+        correction_periods, YAW_FEEDBACK_TOTAL_PULSES, &correction_us);
+    if (profile_err != ESP_OK || correction_err != ESP_OK) {
         portENTER_CRITICAL(&s_lock);
         motion_transaction_abandon(&s_transaction, generation);
         portEXIT_CRITICAL(&s_lock);
         return PROTOCOL_REJECT_UNREPRESENTABLE;
     }
-    const int64_t budget = (int64_t)(waveform_us + (waveform_us + 1) / 2) + YAW_WATCHDOG_OVERHEAD_US +
-                          (needs_reference ? (int64_t)YAW_ENABLE_SETTLE_MS * 1000 : 0);
+    // Each verification can have one extra hysteresis window; no iteration renews this budget.
+    const uint64_t work_us = waveform_us + correction_us +
+        2 * (1 + YAW_FEEDBACK_MAX_BURSTS) * YAW_FEEDBACK_WAIT_US +
+        (needs_reference ? YAW_FEEDBACK_WAIT_US + (uint64_t)YAW_ENABLE_SETTLE_MS * 1000 : 0) +
+        (1 + YAW_FEEDBACK_MAX_BURSTS) * 20000;
+    const int64_t budget = (int64_t)(work_us + (work_us + 1) / 2) + YAW_WATCHDOG_OVERHEAD_US;
     portENTER_CRITICAL(&s_lock);
     s_watchdog_budget_us = budget;
     portEXIT_CRITICAL(&s_lock);

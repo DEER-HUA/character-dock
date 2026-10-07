@@ -33,9 +33,9 @@ python -m unittest discover -s tests/host -v
 - `test_protocol_v02.py` 联合验证 pong 版本、ACK/终态顺序、拒绝码、零步数、Stop/完成竞争、
   运行/清理故障、watchdog、旧 cleanup 无副作用、事件输出时下一事务可接受，
   并检查每个输出的字段集合、failure_code 条件、原 seq/motion_id 和 512-byte 正文上限。
-- watchdog 使用实际整数 profile 周期之和 + 50% 余量 + 1 秒内部开销，
-  从 ACK 成功写入开始；已 REFERENCED 的 400 pulses @ 18 deg/s 预算为 4.75 秒，
-  首次 reference 再加 100 ms settle allowance，为 4.85 秒；首次 zero-delta 为 1.1 秒。
+- 当前 watchdog 从 ACK 成功写入开始一次性计算：primary 波形时间、44 pulses纠偏
+  预算、reference及最多8个verify窗口、100 ms首次settle、DIR开销，整体加50%余量及1秒。
+  correction不续期；RMT完成仍必须端点verify，deadline先到不能直接completed。
   此策略不使用 `duration_ms` 覆盖速度，也不以 timeout 推断完成。
 - `test_serial_tx.py` 使用两个真实 host 线程及 OS mutex；UART shim 每字节让出 CPU，
   验证 ACK/error/pong 与 motion_result 共 120 帧不互相插字节，另检查 TX 正文长度/LF。
@@ -54,11 +54,11 @@ python -m unittest discover -s tests/host -v
 - Stop/timeout 回归在实际 worker 的最后一次 `wait(0)` 返回 still-running 后、
   timeout claim 取得 controller 锁之前注入 Stop；另在 timeout CLEANUP 提交后、
   fault cleanup 前注入 Stop。检查正常 Stop EN unchanged、无 fault isolation、
-  timeout 首因不被改写、deadline 已到但 completion 可收取时仍 completed，
+  timeout 首因不被改写、deadline 已到但RMT completion可收取时仍不能绕过反馈完成，
   以及各交错恰好一个终态。状态层另覆盖未 ACK、旧 generation 和其它 cleanup owner。
   注入只在 host 的锁/executor shim 内，不向固件添加测试 hook、delay 或优先级策略。
 
-## Startup Reference V1 验证边界
+## Startup Reference V1 验证边界（原119项回归，适配闭环端点条件）
 
 - 全套 119 项测试继续调用真实 controller worker 与 transaction ownership helper；
   settle 使用 host clock / task shim 推进虚拟时间，不真实 sleep 100 ms，不改变生产常量。
@@ -71,5 +71,30 @@ python -m unittest discover -s tests/host -v
   阻止 reference/STEP 授权均有覆盖。原 Protocol/executor/observer 回归继续执行。
 - 这些测试证明软件分支与 ownership 边界，不证明没有 VM sense 时实际供电、
   100 ms 的物理 settle 充分性、励磁位移、机械端点或真实多核时序。
+
+## Yaw Closed-loop V1 验证边界
+
+- 全套194项通过：原119项保留并适配新端点条件，新增50项闭环及25项deadline回归。`test_yaw_feedback.py`
+  编译真实yaw_feedback纯数据helper和包含真实controller的worker fixture；
+  `feedback_fixture.h`为旧worker/Protocol回归提供健康20Hz缓存模型，不复制控制状态机。
+- helper覆盖重复cache、S+1丢弃/S+2候选、timestamp/age、continuity/磁状态、稳定跨度、
+  unwrapped count跨RAW边界、独立feedback zero、理论纠偏、18/44预算、重试/最小脉冲、
+  改善/反向hunting、灰色带额外窗口和失败。
+- worker覆盖首次0和45、正常主运动verify、纠偏/reverify/ledger、已有reference的zero-delta
+  验证及漂移纠偏、首次0漂移仍禁止STEP、preflight失效、reference/endpoint失效不hard-latch、
+  各阶段Stop、noSTEP健康Stop保留true/漂移则false、timeout双方ownership竞争、ACK失败、
+  current_steps延后提交、总deadline不续期、下一事务与旧generation/burst隔离。
+- executor测试注入真实production completion helper的旧ticket：相同pulse count的下一burst
+  不能被旧ticket完成，错误wait ticket也不能收取当前完成事件。host串行ISR注入不证明真实
+  多核时序；生产仍要求同核单owner、queue depth=1及完整reap。
+- deadline回归在worker实际preflight/verify/settle之后、进入production锁之前推进虚拟clock，
+  覆盖completion、primary、correction #1/#2、controller reference commit，不靠sleep碰运气。
+  同时直接调用真实controller的`yaw_advance_locked`，对arm、controller reference、feedback reference、
+  primary/correction grant、verify、completion、phase、普通feedback failure九类transition检查
+  `now==deadline`的timeout/CLEANUP及`now==deadline-1 us`的正常推进。timeout后反复调用旧worker
+  reference/burst/completion等入口，状态不变、不start、不提交target、唯一failed/execution_timeout。
+  fixture包含production controller源码，没有复制版ownership/deadline状态机；硬件依旧为shim。
+- AS5600采样、GPIO/RMT、电源、机械端点是shim；测试未验证真实采样抖动、纠偏方向/收敛、
+  hardware wrap或Stop电气时序。image build与194测试PASS都不表示闭环真机PASS。
 
 所有测试都是软件验证，不构成 V0.2 真机、RMT 时序、物理串口延迟或故障电气安全验收。

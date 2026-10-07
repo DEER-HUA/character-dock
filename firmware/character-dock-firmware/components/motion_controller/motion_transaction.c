@@ -22,6 +22,9 @@ uint64_t motion_transaction_begin(motion_transaction_state_t *state, int32_t tar
     state->stop_generation = 0;
     state->target_steps = target_steps;
     state->output_started = false;
+    state->endpoint_verified = false;
+    state->burst_active = false;
+    state->burst_sequence = 0;
     state->arming_started = false;
     state->acknowledged = false;
     state->timeout_committed = false;
@@ -67,6 +70,7 @@ bool motion_transaction_stop_replied(motion_transaction_state_t *state, uint64_t
 bool motion_transaction_claim_completion(motion_transaction_state_t *state, uint64_t generation)
 {
     if (state->reference != MOTION_REFERENCE_REFERENCED || !state->position_valid ||
+        !state->feedback_reference_ready || !state->endpoint_verified || state->burst_active ||
         motion_transaction_stop_requested(state, generation) ||
         (!state->output_started && state->target_steps != state->current_steps)) return false;
     return motion_transaction_claim_cleanup(state, generation);
@@ -96,6 +100,7 @@ bool motion_transaction_commit_reference(motion_transaction_state_t *state, uint
         motion_transaction_stop_requested(state, generation)) return false;
     // Open-loop convention after enable settle, conditional on external VM power.
     state->current_steps = 0;
+    state->actuator_step_ledger = 0;
     state->reference = MOTION_REFERENCE_REFERENCED;
     state->position_valid = true;
     return true;
@@ -103,13 +108,51 @@ bool motion_transaction_commit_reference(motion_transaction_state_t *state, uint
 
 bool motion_transaction_mark_running(motion_transaction_state_t *state, uint64_t generation)
 {
+    if (state->output_started) return false;
+    return motion_transaction_authorize_burst(state, generation, state->target_steps - state->current_steps) != 0;
+}
+
+bool motion_transaction_commit_feedback_reference(motion_transaction_state_t *state, uint64_t generation)
+{
+    if (!motion_transaction_matches(state, generation) || !state->acknowledged ||
+        state->phase == MOTION_TRANSACTION_CLEANUP || state->output_started ||
+        state->reference != MOTION_REFERENCE_REFERENCED || state->feedback_reference_ready ||
+        motion_transaction_stop_requested(state, generation)) return false;
+    state->feedback_reference_ready = true;
+    return true;
+}
+
+uint32_t motion_transaction_authorize_burst(motion_transaction_state_t *state, uint64_t generation, int32_t steps)
+{
     if (!motion_transaction_matches(state, generation) ||
         (state->phase != MOTION_TRANSACTION_PENDING && state->phase != MOTION_TRANSACTION_RUNNING) ||
-        !state->acknowledged || state->output_started ||
-        state->reference != MOTION_REFERENCE_REFERENCED || !state->position_valid ||
-        motion_transaction_stop_requested(state, generation)) return false;
+        !state->acknowledged || state->burst_active || state->burst_sequence == UINT32_MAX ||
+        !state->feedback_reference_ready || state->reference != MOTION_REFERENCE_REFERENCED ||
+        !state->position_valid || !steps || motion_transaction_stop_requested(state, generation)) return 0;
     state->phase = MOTION_TRANSACTION_RUNNING;
-    state->output_started = true; // STEP-start authorization, before any executor side effects.
+    state->output_started = true; // Transaction-sticky, even between fully reaped bursts.
+    state->endpoint_verified = false;
+    state->burst_active = true;
+    state->burst_steps = steps;
+    return ++state->burst_sequence;
+}
+
+bool motion_transaction_reap_burst(motion_transaction_state_t *state, uint64_t generation, uint32_t burst)
+{
+    if (!motion_transaction_matches(state, generation) || state->phase != MOTION_TRANSACTION_RUNNING ||
+        !state->burst_active || burst != state->burst_sequence) return false;
+    state->actuator_step_ledger += state->burst_steps;
+    state->burst_active = false;
+    return true;
+}
+
+bool motion_transaction_verify_endpoint(motion_transaction_state_t *state, uint64_t generation)
+{
+    if (!motion_transaction_matches(state, generation) || !state->acknowledged ||
+        state->phase == MOTION_TRANSACTION_CLEANUP || state->burst_active ||
+        !state->feedback_reference_ready || state->reference != MOTION_REFERENCE_REFERENCED ||
+        motion_transaction_stop_requested(state, generation)) return false;
+    state->endpoint_verified = true;
     return true;
 }
 
@@ -145,16 +188,18 @@ bool motion_transaction_finish(motion_transaction_state_t *state, uint64_t gener
     if (state->timeout_committed && result != MOTION_TRANSACTION_FAULT) return false;
     if (result == MOTION_TRANSACTION_COMPLETE) {
         if (state->reference != MOTION_REFERENCE_REFERENCED || !state->position_valid ||
+            !state->feedback_reference_ready || !state->endpoint_verified || state->burst_active ||
             state->stop_generation != 0 ||
             (!state->output_started && state->target_steps != state->current_steps)) return false;
         state->current_steps = state->target_steps;
     } else if (result == MOTION_TRANSACTION_CANCELLED) {
         if (state->output_started) return false;
-        if (state->reference != MOTION_REFERENCE_REFERENCED) {
+        if (state->reference != MOTION_REFERENCE_REFERENCED || !state->feedback_reference_ready) {
             state->reference = MOTION_REFERENCE_UNKNOWN_LOCKED;
             state->position_valid = false;
         }
-    } else if (result == MOTION_TRANSACTION_STOPPED || result == MOTION_TRANSACTION_FAULT) {
+    } else if (result == MOTION_TRANSACTION_STOPPED || result == MOTION_TRANSACTION_FAULT ||
+               result == MOTION_TRANSACTION_FEEDBACK_FAILED) {
         state->position_valid = false;
         state->reference = result == MOTION_TRANSACTION_FAULT ? MOTION_REFERENCE_FAULT :
                                                                MOTION_REFERENCE_UNKNOWN_LOCKED;
