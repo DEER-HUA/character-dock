@@ -4,7 +4,7 @@
 
 ## 总体目标
 
-Character Dock 是一个桌面软件与 ESP32-S3 硬件底座配合的桌宠系统。起始稳定 HEAD `f93bc27` 包含已验收的 Desktop Protocol V0.2 yaw 链路及只读 observer V1。Startup Reference V1 已通过软件验证及限定硬件 Gate SR-1；SR-1只覆盖首次0°reference及同 session +45°动作。
+Character Dock 是一个桌面软件与 ESP32-S3 硬件底座配合的桌宠系统。稳定 HEAD `f85e8ec` 包含已验收的 Desktop Protocol V0.2 yaw 链路及只读 observer V1。Startup Reference V1 已通过软件验证及限定硬件 Gate SR-1；Yaw Characterization V2 已在励磁后 reference 上完成 YC2 数据采集。当前优先设计单轴 yaw 反馈控制链、Stop/Fault 与动作跟随；现有磁铁/AS5600 安装保持为功能开发样机。
 
 ## 三轴机械语义
 
@@ -126,7 +126,7 @@ UART/NDJSON/protocol 只由 app_main 调用。protocol 完整验证 motion 后�
 
 位置：`components/motion_controller`
 
-当前状态：yaw-only vertical slice 已完成限定范围真实硬件验证；Startup Reference V1 已通过 119 项 host tests、ESP-IDF build 与 SR-1。
+当前状态：yaw-only vertical slice 已完成限定范围真实硬件验证；Startup Reference V1 已通过 119 项 host tests、ESP-IDF build 与 SR-1；YC2 characterization 数据采集通过。
 
 启动 EN HIGH / STEP LOW，reference UNREFERENCED、position_valid=false；current_steps=0 仅初值，不声明 boot 自由位置为受控零位。首次 accepted motion（包括 target=0）ACK 后由唯一 worker 执行 EN LOW 和逐 tick 可取消的 100 ms settle，再在 `s_lock` / generation 下 commit REFERENCED、current_steps=0。reference enum 与 PENDING/RUNNING/CLEANUP/IDLE transaction phase 独立；settle 时 transaction 为 RUNNING，但尚未授权 STEP。100 ms 是 prototype provisional 值，不是物理稳定判定。
 
@@ -137,6 +137,8 @@ Stop 在 reference commit 前获胜会取消 commit/STEP并置 UNKNOWN_LOCKED、
 V0.2 使用已有 busy、position_unknown、unrepresentable_motion、device_fault 拒绝，不改 wire/ACK/唯一终态。没有 VM sense，reference/position_valid 仅在外部持续供电前提下是 open-loop 内部可用性；不含编码器验证、无失步或机械精度保证，运行中 VM 掉电/恢复未解决。
 
 SR-1 实测：boot diagnostic RAW=3913/yaw=0°；首次 target=0 稳定端点 A 为 RAW=3908/yaw=+0.44°（励磁相关 observer 位移）；同 session 首次 +45°稳定端点 B 为 RAW=3403/yaw=+44.82°。A→B 为−505 RAW counts / +44.384766° canonical，controller delta=400 steps。该观测说明本次 +45°相对励磁后 controller reference 执行；不是产品精度或校准结果。无示波器，0 STEP 由生产软件路径确认。SR-1没有测试 Stop 硬件边界。
+
+Yaw Characterization V2（Energized Reference）基于 committed `f85e8ec`，同一 boot/session、VM-GND 实测 24V、18 dps；先用首次 target=0 建立 energized controller reference R（RAW=3439，observer diagnostic yaw=-2.55°），随后完成 A/B 两轮各 0→15→30→45→30→15→0。boot RAW=3410 到 R 约 29 counts 是励磁相关位移，方向/大小不固定，不作为 calibration 数据。12 个 endpoint 的数据和两种拟合口径见 `PROJECT_STATUS.md`；结论是 YC2_DATA_PASS、重复性约 0–1 count，误差呈位置/方向相关结构。没有据此冻结比例补偿，当前磁铁与 AS5600 几何保持不变，精修推迟到 PCB 和 3D 产品结构阶段。该结果是样机表征，不是产品精度或校准验收。
 
 后续完整控制器职责：
 
@@ -162,11 +164,11 @@ SR-1 实测：boot diagnostic RAW=3913/yaw=0°；首次 target=0 稳定端点 A 
 
 传感器读数、日志或失败状态均不调用 motion_controller、stepper_executor 或 protocol，也不改变 target、Stop 语义或 `position_valid`。采样无效/中断后，恢复时重新锚定；`continuity_valid=false`，不补算或推断采样缺口中的运动。该 reference 不是 controller zero、homing 或机械绝对零位。
 
-Gate A/B/C/D 已按当前硬件与限定场景通过；修复后的 Gate D 在同 session 两次 0°↔+45°端点读数重复。硬件 wrap-around、角度校准、闭环、homing、pitch/roll encoder、负载与长期可靠性仍未验证。
+Gate A/B/C/D 已按当前硬件与限定场景通过；修复后的 Gate D 在同 session 两次 0°↔+45°端点读数重复。YC2 使用励磁后 reference 完成两轮角度矩阵；observer 保持 READ-ONLY。硬件 wrap-around、角度校准、闭环、homing、pitch/roll encoder、负载与长期可靠性仍未验证。
 
 本轮 observer 源码和 reference 语义未修改：controller reference commit 不通知其 re-anchor，boot diagnostic zero 与励磁后 controller logical zero 可以不同。observer 仍可观测首次 EN alignment shift，但不参与成功裁决。
 
-稳定版本已有 Desktop V0.2 motion/Stop E2E、generation race 修复、拒绝码与整体 watchdog。Startup Reference V1 的 SR-1 已完成；reference 前后 Stop 的硬件边界仍需另行验证。EN 产品级 hold/release、真实故障隔离、VM 检测、多轴/负载/长期可靠性仍待解决或验证。pitch/roll、三轴并发/sync、AS5600 hardware wrap、homing 与闭环未验证。
+稳定版本已有 Desktop V0.2 motion/Stop E2E、generation race 修复、拒绝码与整体 watchdog。Startup Reference V1 的 SR-1 与 YC2 数据采集均已通过；reference 阶段 Stop 的硬件边界仍需另行验证。下一阶段为 Yaw Closed-loop Architecture V1，优先跑通反馈链、有限修正和安全语义，不追求产品级角度精度。EN 产品级 hold/release、真实故障隔离、VM 检测、多轴/负载/长期可靠性仍待解决或验证。pitch/roll、三轴并发/sync、AS5600 hardware wrap、homing 与闭环未验证。
 
 ### safety_manager
 

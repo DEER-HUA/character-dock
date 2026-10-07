@@ -4,6 +4,17 @@
 
 本文档记录已经定死的重要决定。后续 Agent 不要随意推翻；如确实需要改变，必须先向用户说明影响并获得明确确认。
 
+## Yaw Characterization V2：Energized Reference（2026-10-07）
+
+- 状态：**YC2_DATA_PASS**。数据采集基于 committed HEAD `f85e8ec`、Startup Reference Semantics V1 的 SR1_PASS；同一 boot/session、VM-GND 实测 24V、18 dps。AS5600 observer 全程 READ-ONLY，continuity=1、MD=1/ML=0/MH=0；无 I2C error、fault、reset、panic、assert 或 WDT。用户确认全程未触碰机构。hardware wrap 仍 **NOT VERIFIED**。
+- boot observer RAW=3410、diagnostic yaw=0°。首次 target=0 建立 energized controller reference：R=RAW 3439、diagnostic yaw=-2.55°；boot→R 约29 RAW counts，是本次励磁相关位移。它再次说明 startup alignment shift 不是固定 offset，不把该差值用于校准。
+- 按 A、B 两轮各自执行 15→30→45→30→15→0，12 个目标 endpoint（RAW 与 measured yaw 相对 R）依次为：A1 3276/14.326172°，A2 3105/29.355469°，A3 2936/44.208984°，A4 3103/29.531250°，A5 3273/14.589844°，A6 3440/-0.087891°；B1 3276/14.326172°，B2 3106/29.267578°，B3 2936/44.208984°，B4 3103/29.531250°，B5 3273/14.589844°，B6 3441/-0.175781°。原始三样本及逐笔 ACK/result 记录在 `PROJECT_STATUS.md`。
+- A/B 同方向重复差为 0–1 RAW count。回零 A6 为 +1 count/-0.087891°，B6 为 +2 counts/-0.175781°。方向进入差异（inward−outward）：15°为 +0.263672°；30°为 +0.175781°至+0.263672°。相邻段 RAW counts：A outward -163/-171/-169，B outward -164/-170/-170；inward +167/+170/+167或+168。
+- 自由截距拟合 `measured=b+k×commanded`：full-path outward b=-0.210938、k=0.984961、scale error=-1.503906%、最大残差0.237305°；full-path inward b=-0.145020、k=0.986426、scale error=-1.357422%、最大残差0.083496°。endpoint-only outward b=-0.600586、k=0.996094、最大残差0.073242°；endpoint-only inward b=-0.168457、k=0.988770、最大残差0.080566°。不同拟合点口径会改变参数，结果只用于描述样机当前响应。
+- 冻结解释：可重复误差不呈明显随机噪声，且存在位置/方向相关结构；不把原因归给 AS5600、磁铁、TMC、backlash 或单一比例误差。禁止加入全局 ×1.01、×1.02 等 scale correction，不在本阶段追求 0.1°级优化。
+- 当前 42 步进电机、TMC2209、AS5600 平台冻结为功能开发样机，不再做 prototype 磁铁/传感器机械几何优化。Encoder geometry / magnet alignment 精修推迟到 PCB 与 3D 产品结构阶段。项目优先跑通单轴反馈控制链、Stop/Fault 与 APP 动作跟随；下一阶段为 Yaw Closed-loop Architecture V1，目标是反馈链可用、避免位置误差累计、基于 AS5600 做有限修正并保持安全语义，不代表产品级精度承诺。
+- 本决定不改变 Protocol V0.1/V0.2、observer READ-ONLY 语义、当前 open-loop motion 或 Startup Reference V1。硬件 wrap、校准和闭环均未由 YC2 完成。
+
 ## Yaw Startup Reference Semantics V1（prototype 冻结，2026-10-07）
 
 - 按用户冻结决定采用 C' lazy-arm，不在 boot 自动励磁：EN HIGH / STEP LOW，reference UNREFERENCED。`current_steps=0` 不再把 boot 自由位置声明为可用 logical zero。

@@ -6,17 +6,18 @@
 
 AS5600 yaw encoder standalone bring-up 与正式固件 yaw observer V1：**DONE**。Observer 软件 106/106 host tests、build、diff-check PASS；Hardware Observer Gate A/B/C/D 修复后均 PASS。硬件 wrap-around 未验证；observer 只读，不参与闭环或改变 Protocol V0.2、Stop、`position_valid`。
 
-AS5600 observer V1 checkpoint 基线为 `f93bc27`。Yaw Startup Reference Semantics V1 已通过 119/119 host tests、ESP-IDF build 与最小真机 Gate SR-1（首次0° reference，随后同 session +45°）。observer 仍 READ-ONLY；旧 Gate A/B/C/D 不作为 Startup Reference 验收证据。
+AS5600 observer V1 checkpoint 为 `f93bc27`。Yaw Startup Reference Semantics V1 已通过 119/119 host tests、ESP-IDF build 与 SR-1。Yaw Characterization V2 基于稳定 HEAD `f85e8ec` 完成 Energized Reference 的 12 笔数据采集，状态 **YC2_DATA_PASS**；observer 仍 READ-ONLY。
 
-## 当前主任务：Startup Reference V1
+## 当前主任务：Yaw Closed-loop Architecture V1
 
 | 状态 | 任务 | 验收标准 |
 | --- | --- | --- |
-| DONE | 实现冻结 C' lazy-arm prototype 与软件回归 | boot UNREFERENCED/EN HIGH/STEP LOW；首次 motion（含0°）ACK后 enable、可取消100 ms settle、原子 reference commit；Stop三边界、UNKNOWN禁止重建；119/119 tests、build PASS |
-| DONE | Startup Reference Hardware Gate SR-1 | 新 boot 安全；首次0°ACK→reference→0 STEP软件路径→completed/valid；同 session +45°完成400 pulses；observer A/B端点已记录；用户确认VM≈24V、运动平顺、无异响、未触碰机构 |
-| TODO | Startup Reference Stop 边界真机验证（单独授权后） | 分别核对 reference commit 前、commit 后 STEP 授权前及授权后的 Stop 结果；本项不属于 SR-1 已通过范围 |
+| DONE | Startup Reference Semantics V1 软件与 SR-1 | 119/119 host tests、build PASS；首次 target=0 建立 energized reference，同 session +45°完成400 pulses；SR1_PASS |
+| DONE | Yaw Characterization V2：Energized Reference | 12笔动作、A/B重复性、回零、方向差异与拟合数据归档；YC2_DATA_PASS，不输出校准参数 |
+| TODO | Yaw Closed-loop Architecture V1 | 设计只针对 yaw 的 observer feedback、有限修正、Stop/Fault 与 position validity 交互；先确定边界和软件测试方案，不追求产品级角度精度 |
+| TODO | Startup Reference Stop 边界真机验证 | 分别验证 reference commit 前、commit 后 STEP 授权前及 STEP 授权后的 Stop；单独规划并授权，不与 YC2 结果混为一谈 |
 
-当前 Startup Reference V1 checkpoint 已收口。后续工作等待另行安排；没有 VM sense，24V掉电/恢复不能由现有软件确认。100 ms 为 provisional 值；硬件 wrap、精度校准或闭环仍未完成。
+当前 YC2 checkpoint 已收口。prototype 磁铁/AS5600 几何精修推迟至 PCB + 3D 产品结构阶段；不增加 global scale correction。没有 VM sense，24V掉电/恢复不能由现有软件确认；100 ms 仍为 provisional 值，hardware wrap 和产品精度校准未完成。
 
 状态标记只使用：
 

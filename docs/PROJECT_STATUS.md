@@ -2,9 +2,35 @@
 
 更新时间：2026-10-07
 
-## 当前 checkpoint：Yaw Startup Reference Semantics V1
+## 当前 checkpoint：Yaw Characterization V2 — Energized Reference
 
-- checkpoint 基线 HEAD：`f93bc27`。Startup Reference V1 的实现、119/119 host 回归、ESP-IDF build 与 SR-1 真机验收均已完成；本次准备作为一个独立 checkpoint 提交。observer/Protocol 既有硬件记录仍只适用于各自原验收范围。
+- 结果：**YC2_DATA_PASS**。采集对象为 committed HEAD `f85e8ec`，Startup Reference Semantics V1 已 SR1_PASS；单一 boot/session、VM-GND 实测24V、18 dps。observer READ-ONLY；全程 continuity=1、MD=1/ML=0/MH=0，无 I2C error/fault/reset/panic/assert/WDT。用户确认全程未触碰机构。hardware wrap 仍 **NOT VERIFIED**。
+- Boot baseline：RAW=3410、observer diagnostic yaw=0°。首次 target=0 建立 energized controller reference R：RAW=3439、diagnostic yaw=-2.55°。boot→R 约29 RAW counts，记录为本次励磁相关位移；方向/幅度不是可复用的常数，不是 calibration 数据。
+- 每笔动作均先收到匹配 ACK accepted，再收到唯一 `motion_result=completed`、`position_valid=true`；completed 后至少等待1秒并取三条 observer 样本中位数。median RAW 及三条样本如下：
+
+| 动作 | seq / motion_id | target° | median RAW | 三条 endpoint RAW | measured yaw° | error° |
+| --- | --- | ---: | ---: | --- | ---: | ---: |
+| A1 | 4101 / `yc2_a1` | 15 | 3276 | 3276/3276/3276 | 14.326172 | -0.673828 |
+| A2 | 4102 / `yc2_a2` | 30 | 3105 | 3105/3105/3105 | 29.355469 | -0.644531 |
+| A3 | 4103 / `yc2_a3` | 45 | 2936 | 2936/2936/2936 | 44.208984 | -0.791016 |
+| A4 inward | 4104 / `yc2_a4` | 30 | 3103 | 3103/3103/3103 | 29.531250 | -0.468750 |
+| A5 inward | 4105 / `yc2_a5` | 15 | 3273 | 3273/3273/3273 | 14.589844 | -0.410156 |
+| A6 | 4106 / `yc2_a6` | 0 | 3440 | 3441/3440/3440 | -0.087891 | -0.087891 |
+| B1 | 4107 / `yc2_b1` | 15 | 3276 | 3276/3276/3277 | 14.326172 | -0.673828 |
+| B2 | 4108 / `yc2_b2` | 30 | 3106 | 3106/3106/3106 | 29.267578 | -0.732422 |
+| B3 | 4109 / `yc2_b3` | 45 | 2936 | 2936/2936/2936 | 44.208984 | -0.791016 |
+| B4 inward | 4110 / `yc2_b4` | 30 | 3103 | 3103/3103/3103 | 29.531250 | -0.468750 |
+| B5 inward | 4111 / `yc2_b5` | 15 | 3273 | 3274/3273/3273 | 14.589844 | -0.410156 |
+| B6 | 4112 / `yc2_b6` | 0 | 3441 | 3441/3441/3441 | -0.175781 | -0.175781 |
+
+- A/B 同方向重复差：0–1 RAW count；A6 return zero 为+1 count/-0.087891°，B6 为+2 counts/-0.175781°。inward−outward：15°两轮均+0.263672°，30°为+0.175781°至+0.263672°。RAW相邻段变化：A outward -163/-171/-169；B outward -164/-170/-170；inward +167/+170/+167或+168。
+- 自由截距拟合 `measured=b+k×commanded`：full-path outward b=-0.210938、k=0.984961、scale error=-1.503906%、最大残差0.237305°；full-path inward b=-0.145020、k=0.986426、scale error=-1.357422%、最大残差0.083496°。endpoint-only outward b=-0.600586、k=0.996094、最大残差0.073242°；endpoint-only inward b=-0.168457、k=0.988770、最大残差0.080566°。不同点集给出不同拟合，不冻结任何比例修正。
+- 解释边界：重复性高，误差显示位置/方向相关结构；这些数据不能单独证明误差来自 backlash、传感器、磁铁几何、驱动器或比例。禁止全局×1.01/×1.02补偿，当前样机磁铁/AS5600几何不再优化；精修推迟到 PCB + 3D 产品结构阶段。YC2不是校准、闭环或产品精度验收，也不追求0.1°级优化。
+- 优先目标转为跑通单轴反馈控制链、Stop/Fault 与 APP 动作跟随。下一阶段：**Yaw Closed-loop Architecture V1**，先定义反馈、有限修正、位置有效性与安全语义；不改变冻结协议或 observer READ-ONLY 边界，除非后续另行审核决定。
+
+### Startup Reference Semantics V1（已完成历史 checkpoint）
+
+- 稳定提交：`f85e8ec`。Startup Reference V1 实现、119/119 host 回归、ESP-IDF build 与 SR-1 真机验收已完成；observer/Protocol 既有硬件记录仍只适用于各自原验收范围。
 - 软件验证：**119/119 host tests PASS**；ESP-IDF v5.5.5、esp32s3 的 `idf.py build` 输出 `Project build complete.`；bin `0x42ad0`（273,104 bytes），1 MiB app partition 约 74% 空闲；无新增第三方依赖。
 - boot 保持 EN HIGH / STEP LOW；controller reference 为 `UNREFERENCED`，`current_steps=0` 只是初值，`position_valid=false`，不自动励磁。首次接受的 yaw motion（含 target=0）经 ACK 后由 worker 使能 EN LOW，逐 tick 检查 Stop/deadline，等待 `YAW_ENABLE_SETTLE_MS=100` 后才在现有 `s_lock`/generation 内提交 reference、`current_steps=0`。100 ms 是 prototype validation value，未作产品标定，也未确认机械已稳定。
 - reference 与 transaction/busy 独立：`UNREFERENCED` / `REFERENCED` / `UNKNOWN_LOCKED` / `FAULT`。已有 fault latch 同时映射为 reference FAULT；UNKNOWN 不自动恢复，只有新 boot/session 初始化才重新 UNREFERENCED。
