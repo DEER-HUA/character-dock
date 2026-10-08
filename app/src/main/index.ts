@@ -1,22 +1,39 @@
 import { join } from 'node:path'
 import { app, BrowserWindow, ipcMain } from 'electron'
 import type { IpcMainInvokeEvent } from 'electron'
-import { isCharacterAction } from '../shared/actions'
 import { deviceIPC } from '../shared/device-ipc'
 import { ActionEngine } from './action-engine'
+import { CharacterActionCoordinator } from './character-action-coordinator'
+import { registerCharacterIPC } from './character-ipc'
+import { CharacterShutdown } from './character-shutdown'
 import { SerialConsole } from './serial-console'
 
 let mainWindow: BrowserWindow | null = null
-let quitting = false
+function sendToRenderer(channel: string, value: unknown): void {
+  if (!mainWindow || mainWindow.isDestroyed() || mainWindow.webContents.isDestroyed()) return
+  try { mainWindow.webContents.send(channel, value) } catch (error) { console.warn('Renderer event delivery failed', error) }
+}
 const consoleDevice = new SerialConsole(
   (state) => {
-    if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send(deviceIPC.state, state)
+    sendToRenderer(deviceIPC.state, state)
   },
   (log) => {
-    if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send(deviceIPC.log, log)
+    sendToRenderer(deviceIPC.log, log)
   },
 )
 const actionEngine = new ActionEngine(consoleDevice)
+const characterCoordinator = new CharacterActionCoordinator(actionEngine)
+characterCoordinator.subscribe((state) => {
+  sendToRenderer(deviceIPC.characterState, state)
+})
+const characterShutdown = new CharacterShutdown(characterCoordinator, consoleDevice, {
+  // app.exit skips another before-quit/close cycle after bounded cleanup.
+  exit: () => app.exit(0),
+  log: (text) => {
+    console.warn(text)
+    sendToRenderer(deviceIPC.log, { timestamp: new Date().toISOString(), kind: 'console', text })
+  },
+})
 
 function assertConsoleSender(event: IpcMainInvokeEvent): void {
   if (!mainWindow || event.sender !== mainWindow.webContents ||
@@ -36,22 +53,23 @@ function registerDeviceIPC(): void {
   })
   ipcMain.handle(deviceIPC.connect, (event, path: unknown) => {
     assertConsoleSender(event)
+    characterShutdown.assertAvailable()
     if (typeof path !== 'string') throw new Error('串口路径必须是字符串')
-    return consoleDevice.connect(path)
+    return characterShutdown.connect(path)
   })
   ipcMain.handle(deviceIPC.disconnect, (event) => {
     assertConsoleSender(event)
-    return consoleDevice.disconnect()
+    return characterShutdown.requestDisconnect().then((report) => {
+      if (report.blocked || report.physicalStopUnconfirmed) throw new Error(
+        `安全清理未确认：${report.physicalStopUnconfirmed ? 'physical stop unconfirmed；' : ''}disconnect=${report.disconnect}`)
+    })
   })
   ipcMain.handle(deviceIPC.ping, (event) => {
     assertConsoleSender(event)
+    characterShutdown.assertAvailable()
     return consoleDevice.ping()
   })
-  ipcMain.handle(deviceIPC.performAction, (event, action: unknown) => {
-    assertConsoleSender(event)
-    if (!isCharacterAction(action)) throw new Error('不支持的动作')
-    return actionEngine.perform(action)
-  })
+  registerCharacterIPC(ipcMain, assertConsoleSender, characterCoordinator, actionEngine, characterShutdown)
 }
 
 function createWindow(): void {
@@ -66,6 +84,7 @@ function createWindow(): void {
     },
   })
   mainWindow = window
+  window.on('close', (event) => characterShutdown.handleExit(event))
   window.on('closed', () => { mainWindow = null })
   window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
   window.webContents.on('will-navigate', (event) => event.preventDefault())
@@ -82,15 +101,12 @@ app.whenReady().then(() => {
   createWindow()
 
   app.on('activate', () => {
-    if (BrowserWindow.getAllWindows().length === 0) createWindow()
+    if (!characterShutdown.isBlocked() && BrowserWindow.getAllWindows().length === 0) createWindow()
   })
 })
 
 app.on('before-quit', (event) => {
-  if (quitting) return
-  event.preventDefault()
-  quitting = true
-  void consoleDevice.disconnect().catch((error: unknown) => console.error(error)).finally(() => app.quit())
+  characterShutdown.handleExit(event)
 })
 
 app.on('window-all-closed', () => {

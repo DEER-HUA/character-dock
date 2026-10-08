@@ -1,6 +1,32 @@
-# Character Dock 项目状态
+﻿# Character Dock 项目状态
 
 更新时间：2026-10-08
+
+## 当前工作区：Character Action Orchestration V1 最终软件 checkpoint
+
+- 稳定功能基线为 `105ed77563645ea3a2af43ea2598631431595b90`。本次保留既有未提交的 Orchestration V1 实现、测试和文档；软件集成最终结论为 **ORCHESTRATION V1 SOFTWARE INTEGRATION PASS**。
+- Orchestration Core：**PRE-INTEGRATION PASS**；P1 reentrant notification blocker CLOSED。Integration Gate 1：**PRE-SHUTDOWN PASS**。Integration Gate 2：**PRE-ELECTRON PASS**；P1 pending Connect resurrection blocker CLOSED。
+- APP 软件回归此前及本轮确认 **197/197 PASS**；typecheck、build、diff check 均 PASS。无 COM Electron GUI：**ORCH_GUI_NOCOM_1_PASS**。用户确认界面正常、无白屏、串口状态正常、没有自动角色动作，并手动关闭窗口。退出检查确认 Electron Main/Renderer 无残留、无退出递归，shutdown 仅记录一次 freeze 和 finish；`npm run dev` exit code 0，watcher 退出，5173 端口释放。
+- 当前能力包括单一 Main `CharacterActionCoordinator`、人工 Look ownership、显式 Look Demo、visual cue 与 hardware request logical same-start、仅在 `completed && positionValid === true` 后继续位置依赖步骤、provisional 500 ms reaction hold、Stop ACK 与原 motion terminal 分离、取消后禁止 future steps、graceful shutdown，以及 provisional 5000/1000 ms 退出预算。Pending Connect epoch 失效及迟到 open 隔离已完成。
+- GUI Gate 仅为无设备软件验收，不是硬件 PASS。APP + ESP32 角色动作 E2E、真实运动中的 Stop/Cancel、真实运动中的窗口关闭、断线/异常场景硬件行为、correction/reverify 硬件分支仍 **PENDING**；hardware wrap **NOT VERIFIED**。软件 shutdown 不证明物理电机停止。Protocol V0.2 与既有 feedback-verified Firmware V1 未改。
+- 下一主线：**APP × ESP32 Character Action E2E Gate**。按独立硬件安全步骤验收；不把无 COM GUI 结果扩写为硬件证据。
+## 历史工作区阶段：INTEGRATION GATE 1 — IPC + RENDERER（当前进度以上节为准）
+
+- 开发基线仍为 `105ed77563645ea3a2af43ea2598631431595b90`，未 commit/push。Core narrow re-audit 结论 **ORCH_CORE_PRE_INTEGRATION_PASS**，P1 reentrant notification blocker closed。本轮 Gate 1 结论 **ORCH_INTEGRATION_1_READY_FOR_REVIEW**，等待总工程审核，不代表 Orchestration V1 整体完成或真机通过。
+- Main 仅创建一个 Coordinator，复用现有 ActionEngine/SerialConsole。人工 `performAction(look_left/look_center)` 均经 `startLook()`；Look Demo 仅由按钮显式触发 `startDemo()`，启动、Connect、Ping 不发动作。Core、ActionEngine 映射与 SerialConsole 未修改；单 ownership 覆盖 active/reaction/cancel，无 queue/replace。
+- 薄 Main IPC 适配器在 active action 上调用 `cancel()`，通过订阅立即返回独立 StopResult（ACK/rejected/unknown），原 motion terminal 与 Stop 都结算后 Core 才释放 ownership。hold 或 pre-motion 取消无需 wire Stop，返回本地结构化 `rejected/no_stop_required`，UI 显示取消已提交、无需 Stop；不伪造 accepted 或物理停止。
+- Preload 新增 typed `startCharacterDemo/getCharacterState/subscribeCharacterState`；Renderer 先订阅再取 snapshot，按 `runId + revision` 过滤旧/重复更新，卸载时 unsubscribe 并忽略迟到 snapshot。简单符号、方向、CSS transition 与状态文字区分 idle/looking-left/reaction/looking-center/canceling/terminal outcome；不以动画时长判硬件完成，只承诺同一 logical action start。
+- 软件验证：新增 integration tests **29/29 PASS**；APP 全套 **144/144 PASS**（原57 + Core58 + Integration29），typecheck/build/diff-check PASS。测试覆盖真实 Main IPC adapter → Coordinator → ActionEngine → SerialConsole → fake transport、production preload、Renderer 订阅/controls/visual helpers。未运行真实 Electron 或完整 React DOM/屏幕自动化；Main 单实例和 React 接线另有静态断言，此为测试边界。
+- Protocol V0.1/V0.2、Firmware、SerialConsole、ActionEngine、window close/before-quit/app quit/disconnect cleanup 无修改。**Graceful shutdown 与 bounded fallback 尚未实现，Gate 1 软件通过不能批准真实 COM/24V 联调**；下一阶段为 Gate 2，需单独授权实现与验收。未运行 APP、未开真实 COM、未操作 24V/flash。
+
+## 历史工作区阶段：CORE SOFTWARE GATE（由上述 Gate 1 记录更新当前状态）
+
+- 开发基线为 `105ed77563645ea3a2af43ea2598631431595b90`；核心实现仍未提交。Pre-Integration 只读审计发现通知期间再入 start 的 P1；现按冻结方案完成最小软件修复，结论 **ORCH_CORE_P1_FIX_READY_FOR_REAUDIT**，等待总工程再审，不代表整体集成或真机验收完成。
+- 新增纯 main `CharacterActionCoordinator` 与小型共享类型。复用未修改的 ActionEngine 映射；`startDemo()` 仅由调用者触发 `look_left → completed/true → reaction cue → provisional 500 ms hold → look_center → completed/true`。`startLook()` 为人工 Look 预留同一 ownership 入口；第二 start 明确拒绝，无 queue/replace。
+- 状态为 idle/active/canceling/terminal，含 runId、run 内递增 revision、step identity、当前 motion 与独立 Stop result。取消立即禁止 future step，未决 motion 至多发送一次 Stop；Stop ACK 不结算原 motion，也不修改位置可信度。两个未决请求均结算后才释放 run，避免旧 Stop 跨入下一 run；reaction hold 取消无需 Stop，已排队旧 timer 仍验证 ownership/cancel。
+- P1 修复：`start()` 在任何 run 创建、副作用之前以 `notifying || active` 拒绝启动，复用本地结构化 `rejected/coordinator_busy`；不消耗 runId/revision、不排队或隐式重试。通知期间同步 cancel 保持有效，通知队列、listener 异常隔离及 finally 恢复逻辑未改动。
+- 软件验证：`character-action-coordinator.test.mjs` **58/58 PASS**，APP 全套 **115/115 PASS**（原 57 + Coordinator 58），typecheck/build/diff-check PASS。初始核心验证为51/108项；本轮新增7项、调整3项，覆盖 P1 A～E 与 stopped terminal 先于 Stop Promise（true/false）。A/D 在修复前确定性失败、修复后通过；production Coordinator/ActionEngine/SerialConsole 配合 fake port，断言 perform、JSON writes 和状态无副作用，无真实 sleep。
+- 本轮未接入 main IPC、preload、Renderer、窗口退出、app quit 或 graceful shutdown；Coordinator 只由 host tests 调用。未运行 APP、未开真实 COM、未做 motor/24V 操作，Firmware 与冻结协议未修改。下一步先审核核心，再进入 Integration Gate（必须解决 graceful shutdown 与有界 fallback）。
 
 ## 当前代码稳定基线：Yaw Closed-loop V1（checkpoint `7ddc61e`）
 

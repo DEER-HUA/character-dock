@@ -2,6 +2,8 @@ import React, { useEffect, useState } from 'react'
 import ReactDOM from 'react-dom/client'
 import type { DeviceLog, DeviceState, SerialPortInfo } from '../../shared/device'
 import type { CharacterAction } from '../../shared/actions'
+import type { OrchestrationSnapshot } from '../../shared/orchestration'
+import { characterControls, characterVisual, subscribeCharacterState } from './character-state'
 import './style.css'
 
 function App(): React.JSX.Element {
@@ -11,6 +13,8 @@ function App(): React.JSX.Element {
   const [action, setAction] = useState<string | null>(null)
   const [lookPending, setLookPending] = useState(false)
   const [stopPending, setStopPending] = useState(false)
+  const [character, setCharacter] = useState<OrchestrationSnapshot | null>(null)
+  const [notice, setNotice] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [logs, setLogs] = useState<DeviceLog[]>([])
   const [state, setState] = useState<DeviceState>({
@@ -25,6 +29,8 @@ function App(): React.JSX.Element {
       if (active) setState((current) => next.revision >= current.revision ? next : current)
     }
     const unsubscribeState = window.deviceConsole.subscribeDeviceState(applyState)
+    const unsubscribeCharacter = subscribeCharacterState(window.deviceConsole, setCharacter,
+      (reason) => setError(String(reason)))
     const unsubscribeLog = window.deviceConsole.subscribeDeviceLog((log) => {
       setLogs((current) => [...current.slice(-299), log])
     })
@@ -34,6 +40,7 @@ function App(): React.JSX.Element {
     return () => {
       active = false
       unsubscribeState()
+      unsubscribeCharacter()
       unsubscribeLog()
     }
   }, [])
@@ -67,14 +74,18 @@ function App(): React.JSX.Element {
   const status = state.connection === 'connecting' ? '连接中' :
     state.connection === 'disconnected' ? '未连接' : state.pong ? '在线' : '已连接（未验证设备）'
   const motionActive = state.motion !== null && state.motion.phase !== 'terminal'
-  const busy = action !== null || state.connection === 'connecting' || state.requestPending || motionActive || lookPending || stopPending
+  const controls = characterControls(state, character, action !== null || lookPending || stopPending)
+  const visual = characterVisual(character)
+  const busy = action !== null || state.connection === 'connecting' || state.requestPending || motionActive || lookPending || stopPending || controls.occupied
   const performCharacterAction = async (type: CharacterAction['type']): Promise<void> => {
     if (type === 'stop') setStopPending(true)
     else setLookPending(true)
     setError(null)
+    setNotice(null)
     try {
       const result = await window.deviceConsole.performAction({ type })
-      if (result.outcome === 'rejected') setError(`${result.errorCode}: ${result.message}`)
+      if (result.outcome === 'rejected' && result.errorCode === 'no_stop_required') setNotice(result.message)
+      else if (result.outcome === 'rejected') setError(`${result.errorCode}: ${result.message}`)
       else if (result.outcome === 'failed') setError(result.failureCode)
       else if (result.outcome === 'unknown') setError(`${result.reason}: ${result.message}`)
     } catch (reason) {
@@ -82,6 +93,21 @@ function App(): React.JSX.Element {
     } finally {
       if (type === 'stop') setStopPending(false)
       else setLookPending(false)
+    }
+  }
+  const startDemo = async (): Promise<void> => {
+    setLookPending(true)
+    setError(null)
+    setNotice(null)
+    try {
+      const result = await window.deviceConsole.startCharacterDemo()
+      if (result.outcome === 'failed' || result.outcome === 'unknown' || result.outcome === 'rejected') {
+        setError(`Look Demo: ${result.outcome} (${result.reason})`)
+      }
+    } catch (reason) {
+      setError(String(reason))
+    } finally {
+      setLookPending(false)
     }
   }
   const actionStatus = state.lastAction?.status === 'pending' ? '等待响应' :
@@ -139,16 +165,25 @@ function App(): React.JSX.Element {
           {state.pong && <p>Pong seq：{state.pong.seq}</p>}
         </div>
         <h3>动作测试</h3>
-        <p>Look Left：yaw +45°；Look Center：yaw 0°。速度均为 18 deg/s，角度基于人工 session zero。</p>
+        <p>Look Left：yaw +45°；Look Center：yaw 0°。速度均为 18 deg/s，角度基于励磁后的 session 逻辑参考位置，并由独立反馈参考验证。</p>
         <div className="controls">
-          <button disabled={busy || state.connection !== 'connected' || state.positionUncertain || state.protocolVersion !== '0.2'}
+          <button disabled={controls.lookDisabled}
             onClick={() => void performCharacterAction('look_left')}>Look Left</button>
-          <button disabled={busy || state.connection !== 'connected' || state.positionUncertain || state.protocolVersion !== '0.2'}
+          <button disabled={controls.lookDisabled}
             onClick={() => void performCharacterAction('look_center')}>Look Center</button>
-          <button disabled={stopPending || (state.lastAction?.label === 'Stop' && state.lastAction.status === 'pending') ||
-              action !== null || state.connection !== 'connected' || (state.requestPending && !motionActive)}
+          <button disabled={controls.lookDisabled} onClick={() => void startDemo()}>Look Demo</button>
+          <button disabled={stopPending || action !== null || controls.stopDisabled}
             onClick={() => void performCharacterAction('stop')}>Stop</button>
         </div>
+        <div className="character-preview" data-visual={visual} role="status" aria-label="角色动作状态">
+          <span className="character-symbol" aria-hidden="true">
+            {visual === 'looking-left' ? '← ◉' : visual === 'looking-center' ? '◉ →' : visual === 'reaction' ? '◉ !' : '◉'}
+          </span>
+          <p>角色动作：{visual}</p>
+          {character && <p>runId：{character.runId ?? '—'} · revision：{character.revision}
+            {' · '}{character.status}{character.terminal ? ` · ${character.terminal.reason}` : ''}</p>}
+        </div>
+        <p>Look Demo 仅在点击后执行 +45° → 有效完成 → 500ms 暂定 reaction → 0°。视觉 cue 与 yaw 属于同一逻辑动作启动；不承诺屏幕绘制与电机物理同步。</p>
         <p>ACK 仅表示接受；look 等待匹配的 motion_result 才结束。Stop ACK 不代表物理停止，原动作继续等待终态。设备日志不作为完成依据。</p>
         {state.connection === 'connected' && state.protocolVersion !== '0.2' && <p role="alert">
           Protocol V0.2 required：Ping 可用；请确认设备明确声明协议 0.2 后再测试 look 动作。
@@ -166,8 +201,9 @@ function App(): React.JSX.Element {
           {state.lastAction.error && <p>{state.lastAction.error}</p>}
         </div>}
         {state.positionUncertain && <p role="alert">
-          设备位置已不可确认；重新建立 session zero 并重启客户端后再测试绝对 yaw。断开重连或 Ping 不会建立 session zero。
+          设备位置已不可确认，绝对 yaw 已禁用。需按独立恢复流程重新建立固件参考；APP 重启、重连或 Ping 不等于重新建立 firmware reference。
         </p>}
+        {notice && <p role="status">{notice}</p>}
         {(error || state.error) && <p role="alert">{error || state.error}</p>}
         <h3>设备日志（最近 300 条）</h3>
         <pre aria-label="设备日志">{logs.length ? logs.map((log) =>

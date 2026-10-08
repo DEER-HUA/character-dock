@@ -1,4 +1,5 @@
 import type { CharacterAction } from './actions'
+import type { OrchestrationResult, OrchestrationSnapshot } from './orchestration'
 
 export interface SerialPortInfo {
   path: string
@@ -82,6 +83,9 @@ export interface DeviceConsoleAPI {
   disconnect(): Promise<void>
   ping(): Promise<PingResult>
   performAction(action: CharacterAction): Promise<CharacterActionResult>
+  startCharacterDemo(): Promise<OrchestrationResult>
+  getCharacterState(): Promise<OrchestrationSnapshot>
+  subscribeCharacterState(listener: (state: OrchestrationSnapshot) => void): () => void
   subscribeDeviceState(listener: (state: DeviceState) => void): () => void
   subscribeDeviceLog(listener: (log: DeviceLog) => void): () => void
 }

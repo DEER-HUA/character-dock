@@ -1,4 +1,4 @@
-# Character Dock 已定决策
+﻿# Character Dock 已定决策
 
 更新时间：2026-10-08
 
@@ -6,14 +6,34 @@
 
 ## 当前仓库基线（2026-10-08）
 
-- 本轮文档基线对应最新已验收代码 checkpoint：`7ddc61e feat(firmware): add feedback-verified yaw closed loop v1`。`eff8c38`（YC2）与 `f4c49ea`（yaw transaction race）均为历史 checkpoint；Action Engine Phase 1 也已提交。本次文档同步会成为新的 Git HEAD，但不改变产品代码基线。
-- Protocol V0.1 与 V0.2 均 FROZEN。本仓库状态文档不得被解释为修改 wire contract 的授权。
-- Firmware Yaw Closed-loop V1：**SOFTWARE PASS / PRE_HARDWARE PASS / FEEDBACK-GATED COMPLETION HW PASS / BOUNDED CORRECTION HW PENDING**。`completed / position_valid=true` 需 AS5600 fresh endpoint feedback verify 成功。+15°（primary 133 pulses，软件执行证据）：14.766°、error +0.234°、0 correction、completed/true；+45°（primary 400 pulses，软件执行证据）：45.176°、error −0.176°、0 correction、completed/true。两次均自然进入 prototype success band；correction/reverify 尚未真机触发，仍 pending，Pre-PCB Freeze 前关闭。
-- 启动 EN HIGH、STEP LOW、controller UNREFERENCED。首次 accepted yaw motion 才 EN LOW，经历 provisional 100 ms settle 后建立 controller energized-session logical reference，并独立采集 feedback reference；首次 target=0 也执行 reference 与 feedback verify，但不发 primary STEP。observer boot diagnostic reference 独立存在，不等于 controller reference 或机械物理零点。
-- observer 是 read-only sampler，closed-loop controller 会消费其 snapshot 作 motion success 判定，因此反馈故障会影响 motion outcome。Hardware wrap NOT VERIFIED；不承诺产品级精度；不使用 YC2 global scale correction；磁铁几何仍为 prototype，物理精修推迟至 PCB/3D 阶段。
-- APP 当前动作只有 `look_left`、`look_center`、`stop`。ACK 只表示 accepted；正常 motion Promise 只在匹配合法 `motion_result` terminal 后结算；没有固定 motion-completion timer、自动 +45°→0°序列或角色多步骤编排。
-- 下一主线为 **Character Action Orchestration V1**。只读设计已判定 `ORCHESTRATION_V1_READY_FOR_IMPLEMENTATION`：main 新增小型 `CharacterActionCoordinator`，单 active action、并发请求 reject、不 queue/replace；位置依赖下一 step 必须满足 `outcome === 'completed' && positionValid === true`。Stop ACK 不是原 motion terminal。窗口退出目前直接 disconnect，graceful Stop/shutdown 尚未实现。
-- 本文件后续按日期记录的决定/验收边界保留历史内容；其中当时的“当前 HEAD”“open-loop”“尚未实现”只描述所标注的历史阶段，不覆盖本节。
+- Orchestration V1 software integration 已通过：Core **PRE-INTEGRATION PASS**（P1 reentrant notification blocker CLOSED）、Integration Gate 1 **PRE-SHUTDOWN PASS**、Integration Gate 2 **PRE-ELECTRON PASS**（P1 pending Connect resurrection blocker CLOSED）。No-COM Electron GUI Gate 1 **PASS**；该结果不代表真实硬件验收。
+- APP 回归 **197/197 PASS**，typecheck/build/diff-check PASS。用户确认 GUI 正常、无白屏、未自动动作并手动关闭；Electron Main/Renderer、开发 watcher 已退出，5173 端口已释放，无退出递归。
+- 当前 Main 使用唯一 CharacterActionCoordinator；Look 与显式 Demo 共享 ownership。ACK 只表示 accepted；动作只有在匹配 `motion_result` terminal 后结算。只有 `outcome === 'completed' && positionValid === true` 才进入位置依赖下一步。Stop ACK 不结算原 motion。500 ms reaction hold、5000/1000 ms shutdown 预算均为 provisional。
+- Protocol V0.1/V0.2 均 FROZEN，Firmware feedback-verified closed-loop V1 未因本轮改变。硬件待办包括 APP + ESP32 Character Action E2E、真实运动 Stop/Cancel、运动期间窗口关闭、断线/异常行为、correction/reverify 分支；hardware wrap NOT VERIFIED。软件 shutdown 不构成物理停止证明。
+- 下一主线为 **APP × ESP32 Character Action E2E Gate**。本轮没有把无设备 GUI 结果标成真实硬件 PASS。
+- 本文件后续按日期记录的决定/验收边界保留历史内容；其中当时的 HEAD、阶段状态和未实现描述只适用于所标注的历史阶段，不覆盖本节。
+
+## ORCH INTEGRATION GATE 2：GRACEFUL SHUTDOWN（2026-10-08，最终软件 checkpoint）
+
+- Gate 2 的 production shutdown、pending Connect epoch 修复及 narrow re-audit 均通过，结论 **ORCH_INTEGRATION_2_PRE_ELECTRON_PASS**。核心行为通过 APP tests；无 COM Electron GUI Gate 1 通过用户观察和退出检查。未在本轮连接硬件或运行真实动作。
+- window close、before-quit、主动 Disconnect 共用清理机制。清理开始前同步冻结动作和旧 Connect；必要 Stop 最多发送一次，Stop ACK 与原 motion terminal 分离。Stop/terminal 与 disconnect 预算分别为 provisional 5000 ms/1000 ms，fallback 只报告 physical stop unconfirmed，不伪造 terminal、position validity 或物理停止。
+- APP 全套 197/197 tests、typecheck、build、diff-check PASS。No-COM GUI 用户确认界面正常且无自动角色动作；关闭后 Electron Main/Renderer 与 watcher 退出，5173 端口释放。此检查不覆盖活动硬件运动中的关闭、串口或电机行为。
+## 历史阶段：INTEGRATION GATE 1（2026-10-08，当前进度以上节为准）
+
+- Core narrow re-audit 为 **ORCH_CORE_PRE_INTEGRATION_PASS**，P1 reentrant notification blocker closed；本轮 Gate 1 为 **ORCH_INTEGRATION_1_READY_FOR_REVIEW**，仅软件集成，等待总工程审核。稳定基线 `105ed77` 不变。
+- Main 单一 Coordinator 复用既有 ActionEngine/SerialConsole，人工 Look 与显式 Look Demo 共享 ownership；preload 仅新增 demo/snapshot/subscribe typed API。不自动启动 demo 或 target=0，不修改协议、NDJSON/ACK/terminal 匹配及 ActionEngine 映射，不增加 AS5600/correction 字段。
+- active Stop 使用薄 IPC adapter 调用 cancel，并在独立 StopResult 可用时返回，保持 Stop ACK=accepted。原 motion 仍由 Core 等 terminal；不因 Stop ACK 解锁新 Look。hold/pre-motion 取消没有硬件 Stop 请求，本地返回 `rejected/no_stop_required` 并显示无需 Stop；该结果不是 wire code，也不伪造 accepted。
+- Renderer 先 subscribe 再查询 snapshot，以 runId+revision 去重/排序，cleanup 忽略迟到响应；简单 visual 状态由 Main snapshot 驱动，CSS transition 不完成 character action，不承诺物理同步。positionUncertain 仍唯一来自 SerialConsole；重连/Ping 不清除 UNKNOWN，APP 重启也不等于重新建立固件 reference。
+- Gate 1 验证为 Integration29/Core58/APP144 tests PASS、typecheck/build/diff-check PASS；真实 Electron、完整 React DOM/屏幕自动化与硬件未执行。窗口退出、before-quit、disconnect cleanup 保持原样；graceful shutdown/bounded fallback 留给 **Gate 2**，软件 PASS 不批准真实 COM/24V，不能声称 Orchestration V1 整体完成。
+
+## 历史阶段：CORE SOFTWARE GATE（2026-10-08，当前进度以上节为准）
+
+- 核心实现基于 `105ed77`，新增 main coordinator、共享状态类型与 host tests；ActionEngine 映射、SerialConsole 协议事务、真实 IPC/Renderer/退出路径均不变。通知再入 P1 修复后结论 **ORCH_CORE_P1_FIX_READY_FOR_REAUDIT**，待总工程再审；不代表整体集成或真机完成。
+- `startDemo()` 与未来人工 `startLook()` 共用单 run ownership，拒绝第二 start、不排队、不替换。每步 visual start cue 先发布，再在同一同步调用流程中执行现有 `ActionEngine.perform()`；发布后再次检查取消/ownership，visual cue 不代表物理运动已开始。
+- 正常后继绝对 yaw 要求 `completed && positionValid === true`、同一有效 run/step 且未取消；500 ms reaction hold 为 provisional 视觉节奏，不能判定 motion 完成。原 motion 与 Stop 请求结果分开保存；取消后两者均结算才释放 run，Stop ACK 不确认原 motion 已停止，也不复制或更新串口位置 truth。
+- runId、step identity 与 cancel flag 在异步恢复时再次验证；run 内 revision 递增，snapshot 为隔离副本，订阅通知按顺序交付并隔离 subscriber 异常。取消标记在 timer clear 前提交，清除 timer 后已排队回调仍无法推进旧 run。
+- P1 冻结规则：notification dispatch 期间 `startLook/startDemo` 一律在 run 创建前返回已有结构化 `rejected/coordinator_busy`，不消耗 runId/revision、不排队/replace/隐式重试；分发结束后外部正常 start 允许。当前 run 的同步 cancel 仍可提交意图并排入 canceling/terminal 通知；保留现有队列、try/finally 与异常隔离，无 microtask 延迟 workaround，不新增 wire error code。
+- host 软件验证当前58/58、APP 全套115/115、typecheck/build/diff-check PASS（初始51/108项）。新增7项并调整3项原测试，覆盖 P1 A～E、stopped terminal 先到/Stop ACK 后到及旧 ACK 不污染下一 run；所有断言通过 production 入口和 fake transport。Coordinator 尚未由应用实例化；Integration Gate 必须统一人工入口，并实现 graceful shutdown/fallback 后才可声称整体集成完成。
 
 ## Yaw Closed-loop V1：当前软件实现决定（2026-10-08）
 

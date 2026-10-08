@@ -30,6 +30,10 @@ interface PendingMotion {
 
 export class SerialConsole {
   private port: ConsolePort | null = null
+  // Connection ownership only; unrelated to protocol seq/motion lifecycle.
+  private connectionEpoch = 0
+  private pendingConnectEpoch: number | null = null
+  private closingPorts = new WeakMap<ConsolePort, Promise<void>>()
   private receiver = new NdjsonReceiver()
   private nextSeq = 1
   private pending: PendingRequest | null = null
@@ -65,61 +69,124 @@ export class SerialConsole {
   async connect(path: string): Promise<void> {
     if (typeof path !== 'string' || path.length === 0 || path.length > 256) throw new Error('请选择有效串口')
     if (this.port) throw new Error('请先断开当前串口')
-    const ports = await this.listPorts()
-    if (!ports.some((info) => info.path === path)) throw new Error('所选串口已不存在，请刷新')
-    if (this.port) throw new Error('已有串口正在连接或已连接')
-    const port = this.options.createPort ? this.options.createPort(path) : new SerialPort({
-      path, baudRate: 115200, dataBits: 8, parity: 'none', stopBits: 1,
-      rtscts: false, xon: false, xoff: false, autoOpen: false,
-    })
-    this.port = port
-    this.receiver.reset()
-    this.update({ connection: 'connecting', portPath: path, pong: null, protocolVersion: null, error: null })
-    port.on('data', (chunk: Buffer) => {
-      if (this.port !== port) return
-      this.receiver.push(chunk, (line) => this.receiveLine(line), () => this.log('console', '接收行超过 16 KiB，已丢弃至下一换行符'))
-    })
-    port.on('error', (error: Error) => this.portFailed(port, error.message))
-    port.on('close', () => {
-      if (this.port !== port) return
-      const error = this.state.connection === 'disconnected' ? this.state.error : '串口已关闭或设备已移除'
-      this.port = null
-      this.cancelPending(error ?? '串口已断开')
-      this.receiver.reset()
-      this.update({ connection: 'disconnected', portPath: null, pong: null, protocolVersion: null, error })
-      this.log('console', error ?? `已断开 ${port.path}`)
-    })
-    await new Promise<void>((resolve, reject) => {
-      port.open((error) => {
-        if (this.port !== port || this.state.connection !== 'connecting') {
-          if (!error && port.isOpen) port.close(() => {})
-          reject(new Error('连接已取消'))
-          return
-        }
-        if (error) { this.portFailed(port, error.message); reject(error); return }
-        this.update({ connection: 'connected', error: null })
-        this.log('console', `已连接 ${path} · 115200 8N1`)
-        resolve()
+    if (this.pendingConnectEpoch !== null) throw new Error('已有串口正在连接或已连接')
+    const epoch = ++this.connectionEpoch
+    this.pendingConnectEpoch = epoch
+    const ownsConnect = (): boolean => this.connectionEpoch === epoch && this.pendingConnectEpoch === epoch
+    const canceled = (): Error => new Error('连接已取消')
+    try {
+      const ports = await this.listPorts()
+      if (!ownsConnect()) throw canceled()
+      if (!ports.some((info) => info.path === path)) throw new Error('所选串口已不存在，请刷新')
+      if (this.port) throw new Error('已有串口正在连接或已连接')
+      const port = this.options.createPort ? this.options.createPort(path) : new SerialPort({
+        path, baudRate: 115200, dataBits: 8, parity: 'none', stopBits: 1,
+        rtscts: false, xon: false, xoff: false, autoOpen: false,
       })
-    })
+      if (!ownsConnect()) throw canceled()
+      const isConnected = (): boolean => ownsConnect() && this.port === port && this.state.connection === 'connected'
+      this.port = port
+      this.receiver.reset()
+      this.update({ connection: 'connecting', portPath: path, pong: null, protocolVersion: null, error: null })
+      port.on('data', (chunk: Buffer) => {
+        if (this.port !== port) return
+        this.receiver.push(chunk, (line) => this.receiveLine(line), () => this.log('console', '接收行超过 16 KiB，已丢弃至下一换行符'))
+      })
+      port.on('error', (error: Error) => this.portFailed(port, error.message))
+      port.on('close', () => {
+        if (this.port !== port) return
+        const error = this.state.connection === 'disconnected' ? this.state.error : '串口已关闭或设备已移除'
+        this.port = null
+        this.cancelPending(error ?? '串口已断开')
+        this.receiver.reset()
+        this.update({ connection: 'disconnected', portPath: null, pong: null, protocolVersion: null, error })
+        this.log('console', error ?? `已断开 ${port.path}`)
+      })
+      await new Promise<void>((resolve, reject) => {
+        const abandon = (): void => {
+          // A submitted OS open can finish late. Close its own object, never a
+          // newer port; keep this Promise pending if resource cleanup hangs.
+          if (port.isOpen || port.closing) {
+            void this.closePort(port).then(() => reject(canceled()), reject)
+          } else {
+            if (this.port === port) {
+              this.port = null
+              this.update({ connection: 'disconnected', portPath: null, pong: null, protocolVersion: null })
+            }
+            reject(canceled())
+          }
+        }
+        // A connecting-state listener may synchronously invalidate before open.
+        if (!ownsConnect() || this.port !== port || this.state.connection !== 'connecting') { abandon(); return }
+        port.open((error) => {
+          if (!ownsConnect() || this.port !== port || this.state.connection !== 'connecting') { abandon(); return }
+          if (error) { this.portFailed(port, error.message); reject(error); return }
+          this.update({ connection: 'connected', error: null })
+          if (!isConnected()) { abandon(); return }
+          this.log('console', `已连接 ${path} · 115200 8N1`)
+          if (!isConnected()) { abandon(); return }
+          resolve()
+        })
+      })
+      if (!isConnected()) {
+        if (port.isOpen || port.closing) await this.closePort(port)
+        throw canceled()
+      }
+    } finally {
+      if (this.pendingConnectEpoch === epoch) this.pendingConnectEpoch = null
+    }
+  }
+
+  invalidatePendingConnect(): void {
+    if (this.pendingConnectEpoch === null) return
+    ++this.connectionEpoch
+    this.pendingConnectEpoch = null
   }
 
   async disconnect(): Promise<void> {
+    this.invalidatePendingConnect()
     const port = this.port
     this.cancelPending('串口已断开')
     this.receiver.reset()
     this.update({ connection: 'disconnected', portPath: port?.path ?? null, pong: null, protocolVersion: null, error: null })
     if (!port) return
-    if (port.isOpen && !port.closing) {
-      await new Promise<void>((resolve, reject) => port.close((error) => {
-        if (error) { this.update({ error: `关闭串口失败：${error.message}` }); reject(error) }
-        else { if (this.port === port) this.port = null; this.update({ portPath: null }); resolve() }
-      }))
+    if (port.isOpen || port.closing) {
+      await this.closePort(port)
     } else if (!port.isOpen) {
       this.port = null
       this.update({ portPath: null })
       this.log('console', `已断开 ${port.path}`)
     }
+  }
+
+  private closePort(port: ConsolePort): Promise<void> {
+    const existing = this.closingPorts.get(port)
+    if (existing) return existing
+    let resolve!: () => void
+    let reject!: (error: Error) => void
+    const closing = new Promise<void>((yes, no) => { resolve = yes; reject = no })
+    this.closingPorts.set(port, closing)
+    const finish = (error?: Error | null): void => {
+      if (this.closingPorts.get(port) !== closing) return
+      this.closingPorts.delete(port)
+      if (error) {
+        if (this.port === port) this.update({ error: `关闭串口失败：${error.message}` })
+        this.log('console', `physical stop unconfirmed: 关闭串口 ${port.path} 失败：${error.message}`)
+        reject(error)
+      } else {
+        if (this.port === port) {
+          this.port = null
+          this.update({ connection: 'disconnected', portPath: null, pong: null, protocolVersion: null })
+        }
+        resolve()
+      }
+    }
+    // An already-closing port (e.g. error cleanup) must not receive another close.
+    if (port.closing) port.on('close', () => finish())
+    else {
+      try { port.close(finish) } catch (error) { finish(error instanceof Error ? error : new Error(String(error))) }
+    }
+    return closing
   }
 
   ping(): Promise<PingResult> {

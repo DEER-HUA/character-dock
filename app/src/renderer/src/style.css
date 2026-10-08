@@ -34,3 +34,9 @@ select { min-width: 200px; max-width: 520px; }
 button, select { padding: 6px; font: inherit; }
 pre { height: 160px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; background: white; padding: 8px; }
 [role="alert"] { color: #a82121; }
+.character-preview { border: 1px solid #c6cdd7; padding: 12px; margin: 12px 0; }
+.character-symbol { display: inline-block; font-size: 2rem; transition: transform 150ms; }
+.character-preview[data-visual="looking-left"] .character-symbol { transform: translateX(-16px); }
+.character-preview[data-visual="looking-center"] .character-symbol { transform: translateX(0); }
+.character-preview[data-visual="canceling"], .character-preview[data-visual="unknown"],
+.character-preview[data-visual="failed"] { border-color: #a82121; }

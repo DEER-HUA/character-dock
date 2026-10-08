@@ -12,20 +12,20 @@ AS5600 yaw encoder standalone bring-up 与正式固件 yaw observer V1：**DONE*
 
 AS5600 observer V1 checkpoint 为 `f93bc27`。Yaw Startup Reference Semantics V1 已通过 119/119 host tests、ESP-IDF build 与 SR-1。Yaw Characterization V2 基于稳定 HEAD `f85e8ec` 完成 Energized Reference 的 12 笔数据采集，状态 **YC2_DATA_PASS**；observer 仍 READ-ONLY。
 
-## 当前主任务：Character Action Orchestration V1
+## 当前主任务：APP × ESP32 Character Action E2E Gate
 
-只读架构设计已完成，结论 **ORCHESTRATION_V1_READY_FOR_IMPLEMENTATION**。建议 main process 新增小型 `CharacterActionCoordinator`，统一单 active action、step ownership、visual cue/state、cancel、Stop 与 graceful shutdown；SerialConsole 继续只管理 protocol transaction 与 position trust，renderer 不管理硬件状态机。
+Character Action Orchestration V1 软件集成已通过：Core PRE-INTEGRATION、Gate 1 PRE-SHUTDOWN、Gate 2 PRE-ELECTRON；两个 P1 blocker 均 CLOSED。No-COM Electron GUI Gate 通过，用户确认界面正常、无白屏、串口状态正常、无自动动作并关闭窗口；Electron Main/Renderer 与 watcher 均退出，5173 端口释放。APP 197/197 tests、typecheck、build、diff-check PASS。
+
+下一步在单独授权和现场安全条件下执行 APP + ESP32 角色动作端到端验收。必须分别记录真实 motion terminal、Stop/Cancel、窗口关闭期间运动、断线/异常行为；软件 shutdown 结果不能证明物理停止。
 
 | 状态 | 任务 | 验收标准 |
 | --- | --- | --- |
-| DONE | feedback-gated yaw lifecycle 只读审计 | `ACTION_ENGINE_ALREADY_FEEDBACK_GATED`；匹配合法 terminal 才结算 motion Promise，ACK 不完成动作 |
-| DONE | Character Action Orchestration V1 只读设计 | `ORCHESTRATION_V1_READY_FOR_IMPLEMENTATION`；确定 main coordinator、terminal barrier、cancel、bounded shutdown 与测试矩阵 |
-| TODO | Character Action Orchestration V1 实现 | 单 active；第二动作 reject、无 queue/replace；新增 `look_left → completed/true → provisional reaction hold → look_center → completed/true` 用户触发 demo |
-| TODO | Orchestration lifecycle 软件回归 | 覆盖同刻启动、延迟 terminal、Stop ACK 与原 motion terminal、取消/定时器、断连/错误、优雅关闭及有界回退 |
-| TODO | Bounded correction hardware gate | 按独立安全验收关闭；不得降低阈值、加入 scale/offset 或随机重复动作；Pre-PCB Freeze 前关闭 |
-| TODO | Feedback 阶段 Stop/failure 边界验收 | 覆盖 reference、primary、verify、correction 与 reverify 阶段 |
-
-位置依赖的下一物理 step 只有在 `outcome === 'completed' && positionValid === true` 后启动。Stop ACK 不结束原 motion；取消后不继续 future step。视觉 cue 与硬件请求在同一 logical start 发起，不承诺微秒级物理同步。shutdown 候选 Stop/terminal 等待 5000 ms、disconnect 等待 1000 ms 均为 provisional。
+| DONE | Character Action Orchestration V1 software integration | Core + IPC/Renderer + graceful shutdown；APP 197/197、typecheck/build/diff-check PASS；两个 P1 blocker CLOSED |
+| DONE | No-COM Electron GUI Gate 1 | 用户现场确认界面、离线状态和手动关闭正常；无硬件 PASS 声明 |
+| TODO | APP × ESP32 Character Action E2E Gate | 真机验证角色动作、真实运动 Stop/Cancel、运动期间窗口关闭与断线/异常路径；按动作逐项验收并保留物理观察记录 |
+| TODO | Bounded correction/reverify hardware gate | correction 与 reverify 硬件分支仍待验收；不得将未触发路径标记 PASS/FAIL |
+| TODO | Hardware wrap verification | Hardware wrap NOT VERIFIED；另行制定安全测试与验收边界 |
+位置依赖的下一物理 step 只有在 `outcome === 'completed' && positionValid === true` 后启动。Stop ACK 不结束原 motion；取消后不继续 future step。视觉 cue 与硬件请求在同一 logical start 发起，不承诺微秒级物理同步。shutdown 已使用 Stop/terminal 共同等待5000ms及disconnect等待1000ms，均为 provisional，仅用于清理，不改变正常 motion timeout。
 
 其它限制：无 VM sense，固件不能确认 24V 掉电/恢复；100 ms 与反馈阈值为 prototype provisional 值；hardware wrap 和产品精度校准未完成。磁铁/AS5600 几何精修推迟至 PCB+3D 阶段，不增加 global scale correction。
 

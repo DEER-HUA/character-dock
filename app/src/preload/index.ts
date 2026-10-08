@@ -2,6 +2,7 @@ import { contextBridge, ipcRenderer } from 'electron'
 import type { IpcRendererEvent } from 'electron'
 import type { DeviceConsoleAPI, DeviceLog, DeviceState } from '../shared/device'
 import { deviceIPC } from '../shared/device-ipc'
+import type { OrchestrationSnapshot } from '../shared/orchestration'
 
 const api: DeviceConsoleAPI = {
   listPorts: () => ipcRenderer.invoke(deviceIPC.listPorts),
@@ -10,6 +11,13 @@ const api: DeviceConsoleAPI = {
   disconnect: () => ipcRenderer.invoke(deviceIPC.disconnect),
   ping: () => ipcRenderer.invoke(deviceIPC.ping),
   performAction: (action) => ipcRenderer.invoke(deviceIPC.performAction, action),
+  startCharacterDemo: () => ipcRenderer.invoke(deviceIPC.startCharacterDemo),
+  getCharacterState: () => ipcRenderer.invoke(deviceIPC.getCharacterState),
+  subscribeCharacterState: (listener) => {
+    const handler = (_event: IpcRendererEvent, state: OrchestrationSnapshot): void => listener(state)
+    ipcRenderer.on(deviceIPC.characterState, handler)
+    return () => { ipcRenderer.removeListener(deviceIPC.characterState, handler) }
+  },
   subscribeDeviceState: (listener) => {
     const handler = (_event: IpcRendererEvent, state: DeviceState): void => listener(state)
     ipcRenderer.on(deviceIPC.state, handler)
