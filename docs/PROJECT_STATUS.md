@@ -2,14 +2,21 @@
 
 更新时间：2026-10-08
 
-## 当前工作区：Yaw Closed-loop V1（软件与feedback-gated completion硬件通过）
+## 当前代码稳定基线：Yaw Closed-loop V1（checkpoint `7ddc61e`）
 
-- 稳定 HEAD：`eff8c38`；本节描述其上的未提交工作区，不代表新的稳定提交。环境仍为 ESP-IDF v5.5.5、esp32s3、16MB Flash，未新增第三方依赖。
+- 本轮文档基线对应已验收代码 checkpoint：`7ddc61e feat(firmware): add feedback-verified yaw closed loop v1`；Yaw Closed-loop V1 已提交。`eff8c38` 是 YC2 历史 checkpoint，不是当前代码基线。本次 cleanup 仅提交上下文文档，Git HEAD 将前进至该文档提交、父级功能 checkpoint 仍为 `7ddc61e`。本次开始时 tracked files clean，另有两个既有 `.vscode/` 目录 untracked。环境为 ESP-IDF v5.5.5、esp32s3、16MB Flash，未新增第三方依赖。
+- Protocol V0.1 与 V0.2 均 FROZEN；本 checkpoint 没有修改协议文件或 wire contract。Firmware Yaw Closed-loop V1 状态为 **SOFTWARE PASS / PRE_HARDWARE PASS / FEEDBACK-GATED COMPLETION HW PASS / BOUNDED CORRECTION HW PENDING**。
+- 成功 `completed / position_valid=true` 要求 finite primary（若需要则 correction）后通过 AS5600 fresh endpoint feedback verify；RMT pulses 执行完本身不再代表 motion 成功。observer 仍只读采样，但 controller 会消费 observer snapshot，反馈故障可改变 accepted motion 的终态。
+- Hardware evidence：同一测试范围内 +15° 使用 primary 133 pulses（软件执行证据），feedback measured=14.766°、error=+0.234°、0 correction，completed/true；+45° primary 400 pulses（软件执行证据），measured=45.176°、error=−0.176°、0 correction，completed/true。两次均自然进入 prototype success band。correction/reverify 硬件路径没有真实触发，仍 PENDING（不是 FAIL 或 PASS）；Pre-PCB Freeze 前关闭。
+- Startup/reference：boot 时 EN HIGH、STEP LOW、controller UNREFERENCED。首次 accepted yaw motion 才 EN LOW，经过 provisional 100 ms settle 后提交 controller energized-session logical reference，再独立取得 feedback reference。首次 target=0 同样须验证两个 reference，但不启动 primary STEP；observer boot diagnostic reference 继续独立存在，不等于 controller logical reference 或机械物理零位。
+- 尚未完成/验证：bounded correction/reverify 真机路径、hardware wrap-around、homing、VM sense、产品级角度精度、pitch/roll、三轴、负载及长期可靠性；B1/B2 raw NUL/CR/512-byte 边界仍需物理 UART 复验。无 YC2 global scale correction；磁铁几何仍为 prototype，精修推迟到 PCB/3D 阶段。
+- Desktop / Action Engine：当前真实动作只有 `look_left`、`look_center`、`stop`。动作 Promise 等匹配合法 `motion_result` terminal；ACK 仅表示 accepted。没有自动 +45°→0° sequence、happy/feeding/idle/turn sequence 或固定 motion-completion timer。
+- 下一主线：**Character Action Orchestration V1**。只读架构审计已完成，结论 `ORCHESTRATION_V1_READY_FOR_IMPLEMENTATION`；建议在 main 新增小型 `CharacterActionCoordinator`，单 active action、第二动作 reject、无 queue/replace。任何位置依赖下一 step 必须满足 `outcome === 'completed' && positionValid === true`。当前窗口退出仍直接 disconnect，graceful Stop/shutdown 尚待实现。
 - 已实现：finite RMT primary → fresh/stable endpoint verify → 必要时 bounded correction → fresh/stable reverify → 唯一 `motion_result`。不做连续 PID 或 YC2 比例补偿；APP 和冻结 Protocol V0.1/V0.2 文件、字段、枚举均未修改。
 - `yaw_feedback` 只消费 observer cached snapshot，不访问 I2C/GPIO/RMT、不创建任务。observer 仍 READ-ONLY，方向、unwrap、采样及 boot diagnostic reference 未变；仅追加来自现有累计状态的 signed unwrapped count。复用既有单调 `sample_counter`，不重复增加序号。
 - controller reference commit 后、任何 STEP 前捕获 barrier S；丢弃 S+1，候选窗口从 S+2 开始。feedback zero 为稳定窗口 integer unwrapped count 中位数，与 observer boot diagnostic zero 隔离，session 内不自动重建。
 - prototype provisional 规则：sample age ≤150 ms；3 个不同序号且时间递增的样本、跨度 ≥100 ms、P-P ≤2 counts；每阶段等待 ≤500 ms。窗口在 unwrapped count 域计算，重复 cache 不计数。
-- 首次 target=0 仍 enable →100 ms settle→controller reference→feedback reference→0 STEP→verified completed；若零步数验证失败，不改为首次纠偏运动。已有 reference 的 zero-delta 必须 verify，可对漂移做有限修正。
+- 首次 target=0 仍 enable → provisional 100 ms settle→controller reference→feedback reference→0 STEP→verified completed；若零步数验证失败，不改为首次纠偏运动。已有 reference 的 zero-delta 必须 verify，可对漂移做有限修正。
 - correction 采用理论 `round(error_deg×3200/360)`，不使用 YC2 scale。成功带 ≤0.5°，触发 >0.6°，中间带允许一次额外窗口；单 burst ≤18 pulses、总计 ≤44、最多3 bursts、最少2 pulses、最多一次方向反转；未进入成功带时改善需 ≥2 counts。速度不超过请求或候选9 dps；不能表示则拒绝，不暗中提速。以上不是产品精度或最终参数。
 - `current_steps` 只在最终 verified success 提交 nominal target；独立 `actuator_step_ledger` 记录已完整完成/reap 的 signed primary/correction pulses。截断 burst 不估算剩余或已发数量；UNKNOWN 时 ledger 仅供诊断。
 - Stop ACK 与 wire contract 不变。feedback reference 未完成、或本 transaction 曾授权任何 STEP 时 Stop →stopped/false、UNKNOWN_LOCKED；完整 reference 下未授权 STEP 且最近 verified 位置仍健康时可 stopped/true。成功 Stop 保持 EN；不自动 reference、home 或 release。completion/Stop/timeout 仍由同一 generation/ownership 裁决。
@@ -22,8 +29,10 @@
 - 两笔primary均自然进入±0.5° prototype success band。真实证明流程为target → primary STEP → AS5600 fresh feedback verify → verify通过后completed；RMT结束本身不再代表成功。Production未执行不必要的correction。Correction/reverify虽有host coverage，尚无真机自然触发证据；CL1_HW2_NEEDS_REVIEW不是硬件失败。不得为触发测试降低阈值、加入scale/offset或随机重复运动；Correction HW Gate保留后续验收，Pre-PCB Freeze前关闭。
 - 本轮硬件观察：两次均测得VM-GND约24V；feedback健康、协议terminal唯一，无I2C error、timeout、fault、panic/assert/WDT或reset。用户确认动作方向/运行正常且未触碰机构。hardware wrap仍 NOT VERIFIED。真机运行行为由两个Gate逐笔记录，日志未暴露的窗口计数、age、P-P及pulse ledger不得推定。
 - 已知限制：没有 VM sense；prototype 磁铁安装未校准；150/100/500 ms 与成功带只是候选值；反馈中断后的 continuity 不自动恢复可信 session；primary 中途传感器失效在 endpoint 才检测；单轴、无 homing/多轴/负载/长期可靠性保证。callback 隔离依赖当前同核单 worker、queue depth=1 和完整 reap，未来不能直接改成多 owner 或排队执行。EN isolation 永久失败仍隔离在 CLEANUP，不能承诺有限时间内交付终态。
-- 下一步主线：Desktop / Action Engine integration with feedback-gated yaw motion。Correction HW pending继续跟踪但不阻塞APP/Action集成。prototype阈值不是产品最终参数；无VM sense；磁铁/AS5600几何精修推迟至PCB+3D阶段；不承诺产品级角度精度，不做YC2 scale correction。
-- 当前禁止：修改冻结协议/APP、PID/global scale correction、三轴/homing/TMC UART、未经授权的硬件动作、commit/push。
+- 下一步主线：Character Action Orchestration V1。Correction HW pending继续跟踪但不阻塞该 APP 设计与实现。prototype阈值不是产品最终参数；无VM sense；磁铁/AS5600几何精修推迟至PCB+3D阶段；不承诺产品级角度精度，不做YC2 scale correction。
+- 当前边界：Protocol V0.1/V0.2 保持冻结；固件功能范围、物理动作和产品参数按各阶段任务授权推进。角色编排不得绕过 SerialConsole motion terminal 或将 ACK 当成完成。
+
+本页后续按日期记录的旧阶段/checkpoint 内容用于追溯。除非段落明确标为当前代码基线，否则其中的“当前”“下一步”“尚未实现”只描述该段对应的历史时间点，不覆盖本页开头的 7ddc61e 基线。
 
 ## 已完成历史 checkpoint：Yaw Characterization V2 — Energized Reference
 
@@ -184,7 +193,11 @@
 - 当前未验证编码器闭环、精确绝对角度、全 `speed_dps` 范围、pitch/roll、三轴并发/sync、AS5600/homing、负载和长期运行。
 - 仓库外一次性诊断固件曾验证 VIO=3.3V、VM=24V、EN/DIR 电平链、GPIO4 至 TMC STEP 导通及直接 GPIO 输出 133 pulses 时电机可转；这些是硬件诊断证据，不是正式产品功能验收。
 
-## 当前环境版本
+## 历史状态快照：环境与阶段清单（截至 2026-10-03）
+
+以下条目保留原阶段记录；它们不是 7ddc61e 的当前任务清单。
+
+## 历史：环境版本（截至 2026-10-03）
 
 - 操作系统：Windows
 - ESP-IDF：v5.5.5
@@ -205,7 +218,7 @@
 - Xtensa ESP32-S3 工具链：可用
 - 当前固件工程：`D:\Des_Pet\firmware\character-dock-firmware`
 
-## 当前已完成
+## 历史：当时已完成事项（截至 2026-10-03）
 
 - Motion Protocol V0.1 已完成最终修订并冻结到 `docs/PROTOCOL_V0.1.md`。
 - 已在 `docs/DECISIONS.md` 记录 Motion Protocol V0.1 的关键决策，后续 Agent 不得随意推翻。
@@ -274,7 +287,7 @@
 - bring-up 启动等待已改为 10 秒，日志每 2 秒提示一次：10 / 8 / 6 / 4 / 2 秒；等待期间 EN 保持 HIGH、STEP 保持 LOW。
 - 绕组排查结论：按黑/绿、红/蓝分相时出现明显“噔噔”振动；DIR 电平能从 0V 切换到 3.3V。改为黑/红一相、绿/蓝一相后正反转恢复正常，异常抖动和明显噪声消失。电机相线以电阻实测为准，不以卖家颜色资料为准。
 
-## 当前未完成
+## 历史：当时未完成事项（截至 2026-10-03）
 
 - Motion Protocol V0.1 的 yaw-only `motion`/ack 已接入并完成单轴真实硬件验证；status/home 和完整控制器闭环尚未完成。
 - 未实现虚拟 yaw / pitch / roll 状态。
@@ -288,14 +301,14 @@
 - 尚未确定传感器及 homing 方案。
 - Electron 桌面端支持开发 Console 串口/Ping、受限 yaw +45°/0°/Stop，以及 Action Engine Phase 1 的 Look Left/Look Center/Stop；该动作路径已通过当前单轴 yaw 真机验证。桌宠、语音和后续动作系统尚未实现。
 
-## 当前正在进行
+## 历史：当时正在进行事项（截至 2026-10-03）
 
 - 旧单电机 STEP/DIR bring-up 与 1/16 静音对照已按用户报告通过真机验证。
 - 单轴 RMT executor、限定条件 yaw-only motion/stop 和已知 stop/next-motion transaction ownership race 的针对性修复与真机边界复验已完成。仍需处理 busy/position UNKNOWN/不可表示低速的拒绝策略；AS5600/位置反馈不是已验证功能。
 - Desktop Device Console V0.1 的端口枚举、连接、ping/pong 和断开已完成；受限 yaw motion/stop 客户端及 COM7 实体 yaw 端到端验收已完成，仍属开发测试工具。
 - 当前 HEAD `f4c49ea` 已包含 transaction generation race 修复；工作区本轮仅有未提交的桌面 Action Engine Phase 1 与三份状态文档。B1/B2 输入完整性另有 15 项 host 测试通过；不据此声称物理串口边界已单独测试。
 
-## 已验证：构建与代码
+## 历史验证记录：构建与代码（截至 2026-10-03）
 
 - ESP-IDF 5.5.5 编译流程。
 - 固件 target：`esp32s3`。
@@ -306,7 +319,7 @@
 - 桌面端：`npm install` 成功；`npm run dev` 启动 Vite 与 Electron，Windows 窗口标题为 `Character Dock`。
 - Device Console：`npm run typecheck`、`npm run build` 成功；Electron 实际运行验证 preload API、IPC 枚举 COM7、未连接时拒绝 Ping 和状态订阅。独立软件检查覆盖 UTF-8 分块、多行/CRLF、超长行恢复、seq/type 匹配、单个 Ping、timeout 保留连接及断开/error 清理。
 
-## 已验证：真实硬件
+## 历史验证记录：真实硬件（截至 2026-10-03）
 
 - ESP32-S3 revision v0.2 真机启动。
 - 16MB Flash 配置与真机一致，未出现 flash size mismatch。
@@ -325,7 +338,7 @@
 - RMT 运动期间 UART/Protocol ping seq=1/2/3 均及时返回对应 pong，全部早于该段 motion complete；正反运动无异常噪声或卡顿（用户报告）。
 - RMT stop/restart 真机验收（用户报告）：stop seq=12 收到 ack；运动约 290 ms 后请求被接受，约 10 ms 后记录停止且 STEP LOW、EN 不变；原动作未跑完。保持静止约 5 秒后只执行新 80-pulse/160 pps 动作（约 9°），动作正常；无旧 transaction 重放，最终 cleanup 禁用驱动。
 
-## 尚未验证
+## 历史：尚未验证清单（截至 2026-10-03）
 
 - 512-byte 真机串口收发。
 - 超长帧真机恢复。
@@ -337,7 +350,7 @@
 - 逻辑分析仪下 STEP 时序与精确脉冲数测量。
 - RMT sync manager 真机测试、DMA、pitch/roll、AS5600/位置反馈、homing 与 TMC UART。
 
-## 最近一次成功 build/test
+## 历史：一次 build/test checkpoint（2026-10-03）
 
 - 时间：2026-10-03
 - 工程目录：`D:\Des_Pet\firmware\character-dock-firmware`
@@ -352,15 +365,15 @@
   - 当前 race 修复软件验证全部通过；image 249,813 bytes，app partition 约 76% 空闲，DIRAM 使用 92,323 bytes（27.01%）。
   - 安全启动、ping/pong、正反向 yaw、stop、busy 拒绝后旧事务完成、完成后新 generation 建立等真机结果由用户报告；本次未执行 flash 或 monitor。
 
-## 最近一次 Git checkpoint
+## 历史：Git checkpoint 快照（2026-10-03）
 
 - 时间：2026-10-03
 - Git 根目录：`D:\Des_Pet`
-- 当前稳定 HEAD：`f4c49ea fix(firmware): 修复 yaw stop 与下一事务并发竞态`；Action Engine Phase 1 与三份状态文档尚未提交。
+- 当时 HEAD：`f4c49ea fix(firmware): 修复 yaw stop 与下一事务并发竞态`；Action Engine Phase 1 与三份状态文档随后提交并继续演进。当前稳定 HEAD 见本页开头。
 - 远程仓库：`origin` 已配置为 `https://github.com/DEER-HUA/character-dock.git`
-- 当前 `main` 跟踪 `origin/main`；本轮 app 与状态文档改动尚未提交。
+- 截至该历史快照，`main` 跟踪 `origin/main`；当时 app 与状态文档改动尚未提交。当前 checkpoint 与工作区状态见本页开头。
 
-## 已知问题
+## 历史：已知问题快照（截至 2026-10-03）
 
 - 当前固件工程中仍保留 ESP-IDF 示例遗留文件名 `pytest_hello_world.py` 和示例 README 内容，尚未整理为 Character Dock 专用说明。当前不影响构建，本次 Git 基线阶段不修改业务文件。
 - ESP-IDF 输出提示 `esp_blockdev` 目录没有 `CMakeLists.txt`，该提示来自当前 ESP-IDF 安装内容，目前不影响构建。
@@ -369,11 +382,11 @@
 - 当前 ESP_LOG 与协议 JSON 共用 UART0 / COM4。基础 ping/pong 已验证可用；后续桌面端联调时需要注意日志和协议数据混在同一串口输出中。
 - PSRAM 8MB 已由 esptool 检测到，但工程当前未启用 PSRAM，也没有任何 PSRAM 业务逻辑。
 
-## 下一步
+## 历史：下一步计划快照（截至 2026-10-03）
 
-下一步：review 并整理 Action Engine Phase 1 软件与真机验收 checkpoint；busy、position UNKNOWN、低速不可表示时的协议响应仍待决定。pitch/roll 不列为近期任务。
+当时下一步：review 并整理 Action Engine Phase 1 软件与真机验收 checkpoint；busy、position UNKNOWN、低速不可表示时的协议响应仍待决定。该任务已完成；当前下一主线见本页开头。
 
-## 当前禁止事项
+## 历史：阶段禁止事项快照（截至 2026-10-03）
 
 当前限制：
 

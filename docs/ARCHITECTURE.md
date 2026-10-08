@@ -4,9 +4,9 @@
 
 ## 总体目标
 
-Character Dock 是一个桌面软件与 ESP32-S3 硬件底座配合的桌宠系统。稳定 HEAD `eff8c38` 包含已验收的 Desktop Protocol V0.2 yaw 链路、只读 observer V1、Startup Reference V1及YC2归档。当前工作区的单轴 Yaw Closed-loop V1 已软件通过，并已真机验证feedback-gated completion；bounded correction硬件路径仍待验收。磁铁/AS5600安装保持为功能开发样机。
+Character Dock 是一个桌面软件与 ESP32-S3 硬件底座配合的桌宠系统。本轮文档基线对应最新已验收代码 checkpoint `7ddc61e feat(firmware): add feedback-verified yaw closed loop v1`。Yaw Closed-loop V1 已提交；状态为 **SOFTWARE PASS / PRE_HARDWARE PASS / FEEDBACK-GATED COMPLETION HW PASS / BOUNDED CORRECTION HW PENDING**。文档同步提交会成为新的 Git HEAD，产品代码功能基线仍为 `7ddc61e`。更早的 `eff8c38` 是 YC2 历史 checkpoint。磁铁/AS5600 安装仍是功能开发样机。
 
-## Yaw Closed-loop V1（当前工作区，feedback completion硬件通过）
+## Yaw Closed-loop V1（稳定 checkpoint `7ddc61e`）
 
 - 调用链：冻结Protocol V0.2 → motion_controller单worker → finite RMT primary → cache反馈验证 → 有限纠偏/reverify → 唯一terminal。APP和协议wire不变；无PID或YC2 scale correction。
 - yaw_observer只读采样/发布，不调用controller。snapshot追加现有累计状态的canonical_yaw_counts，复用sample_counter；原方向、unwrap、采样任务、boot diagnostic reference不变。
@@ -21,7 +21,7 @@ Character Dock 是一个桌面软件与 ESP32-S3 硬件底座配合的桌宠系�
 - 软件证据：194/194 host tests、ESP-IDF v5.5.5 build、diff-check PASS；bin277,216 bytes。新增25项使用虚拟clock覆盖deadline竞态与边界。P1 atomic deadline blocker已关闭；未做校准或精度承诺。
 - 硬件证据：CL1_HW1_PASS与CL1_HW2_NEEDS_REVIEW。两次新session首次target=0均建立controller及feedback reference并verified completed/true（feedback_zero_count分别25、3）。同session +15°：primary 133 pulses，measured 14.766°、error +0.234°、无correction、completed/true、nominal current_steps=133；+45°：primary 400 pulses，measured 45.176°、error -0.176°、无correction、completed/true、nominal current_steps=400。证明AS5600 fresh feedback参与成功完成判定，不再以RMT结束作为completed条件。两次primary均自然进入±0.5° prototype success band，因此bounded correction/reverify已有host覆盖但真机仍PENDING；不降低阈值、不加scale/offset、不随机重复碰运气。
 - 这不是产品最终完成或角度精度验收。prototype阈值仍待产品阶段定值；无VM sense；hardware wrap仍NOT VERIFIED；磁铁/AS5600几何精修推迟至PCB+3D阶段。无YC2 scale correction。
-- 下文旧checkpoint中的“observer不影响position_valid”和“RMT完成即可completed”只描述当时open-loop版本。本工作区observer本身仍只读，但controller主动消费cache；反馈失效现在可以使accepted motion失败并使位置无效。
+- 后文标明为历史的 checkpoint 中，“observer不影响position_valid”和“RMT完成即可completed”只描述当时版本。当前 observer 本身仍只读采样，但 controller 会消费其 snapshot；fresh endpoint feedback verify 才能支持成功 terminal，反馈失败可以使 accepted motion 失败并令位置无效。
 
 ## 三轴机械语义
 
@@ -47,7 +47,7 @@ Character Dock 是一个桌面软件与 ESP32-S3 硬件底座配合的桌宠系�
 
 当前不实现：
 
-- 三轴联动、pitch/roll 与完整闭环控制器
+- 三轴联动、pitch/roll 闭环与多轴完整控制器（当前仅 yaw 实现反馈门控）
 - homing、pitch/roll encoder、TMC UART；yaw端点闭环feedback completion已真机验证，correction硬件仍待触发验收
 - Wi-Fi / BLE
 - OTA
@@ -109,7 +109,7 @@ firmware/character-dock-firmware
 
 不应该在 `app_main.c` 中放 JSON 解析细节。
 
-UART/NDJSON/protocol 只由 app_main 调用。protocol 完整验证 motion 后调用接受回调，将单笔 yaw 请求交给固定在 RMT 初始化核的 worker；stop 使用任务通知。worker 独占 executor，通过 wait 完成机制更新整数位置。protocol 不等待运动完成。历史 UART/RMT 并发/stop harness 已真机验证；当前 yaw motion 路径也已按限定范围真机验证：18 deg/s、人工 session zero、0°→约+45°→0°以及运动中 stop。位置是开环估计；截断后 UNKNOWN。
+UART/NDJSON/protocol 只由 app_main 调用。protocol 完整验证 motion 后调用接受回调，将单笔 yaw 请求交给固定在 RMT 初始化核的 worker；stop 使用任务通知。protocol 不等待运动完成。当前成功 terminal 需在 primary 执行后完成 AS5600 fresh endpoint feedback verify；单轴 yaw 的 +15° 与 +45°反馈门控完成已通过限定真机验证。controller energized-session logical reference 与独立 feedback reference 不等于物理绝对零点；无 VM sense，不能保证掉电检测或产品角度精度。更早的 open-loop / 人工参考线动作记录是历史验收范围。
 
 ### serial_transport
 
@@ -148,17 +148,17 @@ UART/NDJSON/protocol 只由 app_main 调用。protocol 完整验证 motion 后�
 
 启动 EN HIGH / STEP LOW，reference UNREFERENCED、position_valid=false；current_steps=0 仅初值，不声明 boot 自由位置为受控零位。首次 accepted motion（包括 target=0）ACK 后由唯一 worker 执行 EN LOW 和逐 tick 可取消的 100 ms settle，再在 `s_lock` / generation 下 commit REFERENCED、current_steps=0。reference enum 与 PENDING/RUNNING/CLEANUP/IDLE transaction phase 独立；settle 时 transaction 为 RUNNING，但尚未授权 STEP。100 ms 是 prototype provisional 值，不是物理稳定判定。
 
-reference commit 后，0 pulse 请求直接唯一 completed；非零请求另经同一锁内 STEP authorization 才调用 executor。`round(target_deg * 3200 / 360)` 计算 absolute steps，delta 基于励磁后 logical zero 或后续 current_steps，pps 来自 speed_dps。正常完成后才提交 target，EN 保持 LOW；已 REFERENCED 的 zero-delta 不重复 settle。
+reference commit 后，首次 target=0 的请求不产生 STEP，但仍须完成独立 feedback reference 与 endpoint verify 才能唯一 completed；不能因零 pulse 直接完成。非零请求另经同一锁内 STEP authorization 才调用 executor。`round(target_deg * 3200 / 360)` 计算 absolute steps，delta 基于励磁后 logical reference 或后续 verified current_steps，pps 来自 speed_dps。只有最终 feedback-verified success 才提交 nominal target，EN 保持 LOW；已 REFERENCED 的 zero-delta 仍须 verify，不重复 settle。
 
 Stop 在 reference commit 前获胜会取消 commit/STEP并置 UNKNOWN_LOCKED、stopped/false；commit 后但 STEP authorization 前获胜保留 REFERENCED、stopped/true且不发 STEP；授权后保持原保守 UNKNOWN_LOCKED、stopped/false。成功 Stop 保持 EN；UNKNOWN 拒绝零/非零 absolute motion，只有新 boot 初始化重置。timeout/fault 仍先 EN HIGH isolation 并锁存 FAULT。所有 GPIO/RMT、等待、日志及 TX 在 controller 锁外；Stop/timeout 使用既有原子 ownership claim。
 
-V0.2 使用已有 busy、position_unknown、unrepresentable_motion、device_fault 拒绝，不改 wire/ACK/唯一终态。没有 VM sense，reference/position_valid 仅在外部持续供电前提下是 open-loop 内部可用性；不含编码器验证、无失步或机械精度保证，运行中 VM 掉电/恢复未解决。
+V0.2 使用已有 busy、position_unknown、unrepresentable_motion、device_fault 拒绝，不改 wire/ACK/唯一终态。当前 `completed / position_valid=true` 还要求 controller 的 AS5600 fresh endpoint feedback verify 成功。没有 VM sense；session reference 与 position_valid 不等于机械绝对位置或产品级精度保证，运行中 VM 掉电/恢复仍无法检测。传感器 wrap-around、homing、负载与长期可靠性仍未验证。
 
 SR-1 实测：boot diagnostic RAW=3913/yaw=0°；首次 target=0 稳定端点 A 为 RAW=3908/yaw=+0.44°（励磁相关 observer 位移）；同 session 首次 +45°稳定端点 B 为 RAW=3403/yaw=+44.82°。A→B 为−505 RAW counts / +44.384766° canonical，controller delta=400 steps。该观测说明本次 +45°相对励磁后 controller reference 执行；不是产品精度或校准结果。无示波器，0 STEP 由生产软件路径确认。SR-1没有测试 Stop 硬件边界。
 
 Yaw Characterization V2（Energized Reference）基于 committed `f85e8ec`，同一 boot/session、VM-GND 实测 24V、18 dps；先用首次 target=0 建立 energized controller reference R（RAW=3439，observer diagnostic yaw=-2.55°），随后完成 A/B 两轮各 0→15→30→45→30→15→0。boot RAW=3410 到 R 约 29 counts 是励磁相关位移，方向/大小不固定，不作为 calibration 数据。12 个 endpoint 的数据和两种拟合口径见 `PROJECT_STATUS.md`；结论是 YC2_DATA_PASS、重复性约 0–1 count，误差呈位置/方向相关结构。没有据此冻结比例补偿，当前磁铁与 AS5600 几何保持不变，精修推迟到 PCB 和 3D 产品结构阶段。该结果是样机表征，不是产品精度或校准验收。
 
-后续完整控制器职责：
+未来扩展到多轴时的控制器职责：
 
 - 接收已验证的运动命令。
 - 管理 yaw / pitch / roll 三轴运动状态。
@@ -172,7 +172,7 @@ Yaw Characterization V2（Energized Reference）基于 committed `f85e8ec`，同
 
 成功 stop 不改变 EN。停用 RMT 后，预装 STEP LOW 并用 `gpio_set_direction(..., GPIO_MODE_OUTPUT)` 切回软件 GPIO，再复位 encoder；新 start 前用 `rmt_tx_switch_gpio()` 恢复 RMT 路由。仅一笔事务，停用后无 PROGRESS 后继事务可重播，COMPLETE 描述符供下一笔新事务回收。用户报告真机验收确认原动作提前停止、STEP LOW、EN 保持励磁、约 5 秒后新的 80-pulse 事务正常且无旧 transaction 重放，最终 EN HIGH cleanup。该 harness 重启动作仅用于验收，不是协议 stop 的自动恢复语义；不做位置估算。
 
-当前单轴 RMT executor 真机基线为 ESP-IDF v5.5.5、非 DMA、48-symbol memory、STEP HIGH 10 us、1/16 microstep、每方向 800 pulses（约 1/4 圈），200/400/200 accel/cruise/decel，160 -> 500 -> 160 pps。此基线及并发/stop 验收仅覆盖当前 yaw 测试硬件与测试条件，不代表负载、多轴、长期可靠性或闭环位置反馈已验证。
+单轴 RMT executor 的已验收测试基线为 ESP-IDF v5.5.5、非 DMA、48-symbol memory、STEP HIGH 10 us、1/16 microstep、每方向 800 pulses（约 1/4 圈），200/400/200 accel/cruise/decel，160 -> 500 -> 160 pps。它描述底层 executor 测试，不单独构成闭环位置证据；当前 yaw motion 成功另由上层 feedback verify 门控。该基线及并发/stop 验收仅覆盖测试硬件和条件，不代表负载、多轴或长期可靠性已验证。
 
 ### yaw_observer
 
@@ -180,13 +180,13 @@ Yaw Characterization V2（Energized Reference）基于 committed `f85e8ec`，同
 
 当前状态：AS5600 yaw read-only observer V1。使用 GPIO8/9、100 kHz I2C master 读取 AS5600 0x36；独立低优先级任务定期采样，通过 snapshot 提供读数。首个有效样本建立 observer-only session reference，canonical yaw 从约 0°开始。坐标方向为 positive yaw 时 RAW 减少、canonical yaw 增加。
 
-传感器读数、日志或失败状态均不调用 motion_controller、stepper_executor 或 protocol，也不改变 target、Stop 语义或 `position_valid`。采样无效/中断后，恢复时重新锚定；`continuity_valid=false`，不补算或推断采样缺口中的运动。该 reference 不是 controller zero、homing 或机械绝对零位。
+observer 自身只采样和发布 snapshot，不调用 motion_controller、stepper_executor 或 protocol。closed-loop motion_controller 会读取 snapshot 并用其健康状态与 endpoint 值判断已接受 motion 的结果；因此采样无效、陈旧或 continuity 丢失可能导致该 motion failed/position invalid。observer 恢复采样时会重锚并标记 `continuity_valid=false`，不补算采样缺口运动。observer diagnostic reference 不是 controller reference、homing 或机械绝对零位。
 
-Gate A/B/C/D 已按当前硬件与限定场景通过；修复后的 Gate D 在同 session 两次 0°↔+45°端点读数重复。YC2 使用励磁后 reference 完成两轮角度矩阵；observer 保持 READ-ONLY。硬件 wrap-around、角度校准、闭环、homing、pitch/roll encoder、负载与长期可靠性仍未验证。
+Gate A/B/C/D 已按各自历史范围通过；修复后的 Gate D 在同 session 两次 0°↔+45°端点读数重复。YC2 使用励磁后 reference 完成两轮角度矩阵。observer 保持 READ-ONLY sampler，但当前 yaw controller 消费 snapshot 做 feedback-gated completion。硬件 wrap-around、角度校准、homing、pitch/roll encoder、负载与长期可靠性仍未验证；correction/reverify 硬件仍 PENDING。
 
-本轮 observer 源码和 reference 语义未修改：controller reference commit 不通知其 re-anchor，boot diagnostic zero 与励磁后 controller logical zero 可以不同。observer 仍可观测首次 EN alignment shift，但不参与成功裁决。
+observer 与 controller reference 独立：controller reference commit 不通知 observer re-anchor，boot diagnostic zero 与励磁后 controller logical reference 可以不同。observer 不拥有成功裁决；motion_controller 会读取其 snapshot 并完成 feedback verify。
 
-稳定版本已有 Desktop V0.2 motion/Stop E2E、generation race 修复、拒绝码与整体 watchdog。Startup Reference V1 的 SR-1、YC2数据采集及Closed-loop V1 feedback-gated completion硬件验收均已通过；bounded correction硬件仍待自然触发或专门验收。下一阶段为 Desktop / Action Engine integration with feedback-gated yaw motion。EN产品级hold/release、真实故障隔离、VM检测、多轴/负载/长期可靠性仍待解决或验证。pitch/roll、三轴并发/sync、AS5600 hardware wrap与homing仍未验证；不承诺产品级角度精度。
+稳定版本已有 Desktop V0.2 motion/Stop E2E、generation race 修复、拒绝码与整体 watchdog。Startup Reference V1 的 SR-1、YC2 数据采集及 Closed-loop V1 feedback-gated completion 硬件验收均已通过；bounded correction 硬件仍待验收。下一主线为 **Character Action Orchestration V1**：只读设计已完成，建议在 Electron main 新增小型 `CharacterActionCoordinator`，位置依赖 step 只在 `completed && position_valid=true` 后推进。现有 Action Engine 只有 `look_left`、`look_center`、`stop`，尚无自动角色 sequence。EN 产品级 hold/release、真实故障注入、VM 检测、多轴/负载/长期可靠性仍待解决或验证；pitch/roll、三轴并发/sync、AS5600 hardware wrap 与 homing 仍未验证；不承诺产品级角度精度。
 
 ### safety_manager
 

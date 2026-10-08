@@ -1,30 +1,33 @@
-# Character Dock 下一步任务
+﻿# Character Dock 下一步任务
 
 更新时间：2026-10-08
 
-当前 Desktop Protocol V0.2 implementation / core yaw E2E：**DONE**。57/57 tests、typecheck、build、diff-check PASS，最终限定 review NO BLOCKER；用户确认核心 yaw lifecycle 真机 E2E PASS。
+当前已验收代码 checkpoint：`7ddc61e feat(firmware): add feedback-verified yaw closed loop v1`。Firmware Yaw Closed-loop V1 已提交，当前状态 **SOFTWARE PASS / PRE_HARDWARE PASS / FEEDBACK-GATED COMPLETION HW PASS / BOUNDED CORRECTION HW PENDING**。旧 `eff8c38` 是历史 YC2 checkpoint；不再是当前功能基线。本轮文档同步提交会成为新的 Git HEAD，不改变该代码 checkpoint。
+
+Protocol V0.1/V0.2 均 FROZEN。Firmware `completed / position_valid=true` 现在须经过 AS5600 fresh endpoint feedback verify。+15°：primary 133 pulses、measured 14.766°、error +0.234°、0 correction、completed/true；+45°：primary 400 pulses、measured 45.176°、error −0.176°、0 correction、completed/true。Correction/reverify 真机路径尚未触发，保持 PENDING（不是 PASS/FAIL），Pre-PCB Freeze 前关闭。
+
+Desktop Protocol V0.2 与 Action Engine 当前已提交并通过核心 yaw E2E。APP 正常 motion 等匹配合法 `motion_result` terminal；ACK 仅表示 accepted。已有动作只有 `look_left`、`look_center`、`stop`；没有固定完成 timer 或自动多步骤序列。session reference 在首次 accepted motion 的励磁 settle 后建立，并另行采集 feedback reference；不称“人工 session zero”。
 
 AS5600 yaw encoder standalone bring-up 与正式固件 yaw observer V1：**DONE**。Observer 软件 106/106 host tests、build、diff-check PASS；Hardware Observer Gate A/B/C/D 修复后均 PASS。硬件 wrap-around 未验证；observer 继续只读，当前由 controller 消费 cache 实现反馈，observer 本身不作控制裁决。
 
 AS5600 observer V1 checkpoint 为 `f93bc27`。Yaw Startup Reference Semantics V1 已通过 119/119 host tests、ESP-IDF build 与 SR-1。Yaw Characterization V2 基于稳定 HEAD `f85e8ec` 完成 Energized Reference 的 12 笔数据采集，状态 **YC2_DATA_PASS**；observer 仍 READ-ONLY。
 
-## 当前主任务：Desktop / Action Engine feedback-gated yaw integration
+## 当前主任务：Character Action Orchestration V1
+
+只读架构设计已完成，结论 **ORCHESTRATION_V1_READY_FOR_IMPLEMENTATION**。建议 main process 新增小型 `CharacterActionCoordinator`，统一单 active action、step ownership、visual cue/state、cancel、Stop 与 graceful shutdown；SerialConsole 继续只管理 protocol transaction 与 position trust，renderer 不管理硬件状态机。
 
 | 状态 | 任务 | 验收标准 |
 | --- | --- | --- |
-| DONE | Startup Reference Semantics V1 软件与 SR-1 | 119/119 host tests、build PASS；首次 target=0 建立 energized reference，同 session +45°完成400 pulses；SR1_PASS |
-| DONE | Yaw Characterization V2：Energized Reference | 12笔动作、A/B重复性、回零、方向差异与拟合数据归档；YC2_DATA_PASS，不输出校准参数 |
-| DONE | Yaw Closed-loop V1 架构与软件实现 | finite primary/verify/bounded correction/reverify；APP及冻结协议不变，不加入YC2 scale |
-| DONE | 闭环 deadline/ownership P1 软件修复 | 统一锁内 fresh clock 裁决 reference/burst/phase/completion；now>=deadline 原子取得 timeout/CLEANUP，旧worker不能继续推进；新增25项确定性回归 |
-| DONE | 闭环软件回归与 build | 194/194 host tests PASS；ESP-IDF v5.5.5 build PASS，bin 277,216 bytes；diff-check PASS，仅软件证据 |
-| DONE | P1 atomic deadline 修复最终只读 re-audit | PRE_HARDWARE_CL1_PASS；deadline与推进在同锁线性化，now>=deadline由timeout取得ownership |
-| DONE | CL1-HW-GATE-1 feedback-gated completion | 首次0 reference/feedback verify通过；+15 primary 133，measured14.766°、error+0.234°，completed/true、current_steps=133 |
-| DONE | CL1-HW-GATE-2 primary feedback verification | 首次0 feedback reference通过；+45 primary 400，measured45.176°、error−0.176°，completed/true、current_steps=400；无correction触发，状态NEEDS_REVIEW而非失败 |
-| TODO | Bounded correction hardware gate | 等待自然触发或单独设计验收；不得降低阈值、加入scale/offset或随机重复运动；Pre-PCB Freeze前关闭 |
-| TODO | Desktop / Action Engine integration | 让现有客户端和角色动作使用feedback-gated yaw生命周期；冻结Protocol V0.2不变，correction pending不阻塞集成 |
-| TODO | Feedback阶段 Stop/failure边界验收 | 分别规划reference、primary、verify、correction与reverify期间的Stop和故障响应 |
+| DONE | feedback-gated yaw lifecycle 只读审计 | `ACTION_ENGINE_ALREADY_FEEDBACK_GATED`；匹配合法 terminal 才结算 motion Promise，ACK 不完成动作 |
+| DONE | Character Action Orchestration V1 只读设计 | `ORCHESTRATION_V1_READY_FOR_IMPLEMENTATION`；确定 main coordinator、terminal barrier、cancel、bounded shutdown 与测试矩阵 |
+| TODO | Character Action Orchestration V1 实现 | 单 active；第二动作 reject、无 queue/replace；新增 `look_left → completed/true → provisional reaction hold → look_center → completed/true` 用户触发 demo |
+| TODO | Orchestration lifecycle 软件回归 | 覆盖同刻启动、延迟 terminal、Stop ACK 与原 motion terminal、取消/定时器、断连/错误、优雅关闭及有界回退 |
+| TODO | Bounded correction hardware gate | 按独立安全验收关闭；不得降低阈值、加入 scale/offset 或随机重复动作；Pre-PCB Freeze 前关闭 |
+| TODO | Feedback 阶段 Stop/failure 边界验收 | 覆盖 reference、primary、verify、correction 与 reverify 阶段 |
 
-稳定 HEAD 为 `eff8c38`；当前工作区含已验证但尚未提交的Closed-loop V1。软件、PRE_HARDWARE与feedback-gated completion硬件均PASS；bounded correction硬件仍PENDING。无VM sense，固件不能确认24V掉电/恢复；100ms及反馈阈值为prototype provisional值；hardware wrap和产品精度校准未完成。磁铁/AS5600几何精修推迟至PCB+3D阶段，不增加global scale correction。
+位置依赖的下一物理 step 只有在 `outcome === 'completed' && positionValid === true` 后启动。Stop ACK 不结束原 motion；取消后不继续 future step。视觉 cue 与硬件请求在同一 logical start 发起，不承诺微秒级物理同步。shutdown 候选 Stop/terminal 等待 5000 ms、disconnect 等待 1000 ms 均为 provisional。
+
+其它限制：无 VM sense，固件不能确认 24V 掉电/恢复；100 ms 与反馈阈值为 prototype provisional 值；hardware wrap 和产品精度校准未完成。磁铁/AS5600 几何精修推迟至 PCB+3D 阶段，不增加 global scale correction。
 
 状态标记只使用：
 
@@ -33,7 +36,7 @@ AS5600 observer V1 checkpoint 为 `f93bc27`。Yaw Startup Reference Semantics V1
 - `DONE`
 - `BLOCKED`
 
-## 当前任务列表
+## 历史任务记录（非当前主线）
 
 | 状态 | 任务 | 验收标准 |
 | --- | --- | --- |
@@ -74,13 +77,13 @@ AS5600 observer V1 checkpoint 为 `f93bc27`。Yaw Startup Reference Semantics V1
 | TODO | B1/B2 实际串口帧边界复验 | 在真机 UART 上验证 raw NUL、正文 CR、CRLF 与 512-byte 边界恢复；host 测试通过不代表物理串口已验证 |
 | TODO | USB-only 条件下人工复验 Device Console | 多次 Ping、断开/重连、USB 拔出状态及日志；不发送电机命令、不要求 24V 电源，作为桌面控制前的辅助检查 |
 
-## 最近 checkpoint
+## 历史 checkpoint 记录
 
 | 状态 | 任务 | 验收标准 |
 | --- | --- | --- |
 | DONE | 提交 yaw motion、transaction generation race 修复及 Action Engine Phase 1 checkpoint | 稳定 HEAD `6698823` 已包含 Action Engine Phase 1；不代表 V0.2 已实现 |
 
-## 当前 checkpoint 待整理
+## 已完成 checkpoint 收口记录
 
 | 状态 | 任务 | 验收标准 |
 | --- | --- | --- |
@@ -93,9 +96,9 @@ AS5600 observer V1 checkpoint 为 `f93bc27`。Yaw Startup Reference Semantics V1
 | DONE | AS5600 yaw encoder standalone bring-up | 独立诊断与对应关系验证完成；hardware wrap-around 未验证。正式固件 observer V1 状态见上方 DONE 项 |
 | DONE | 正式 Firmware AS5600 read-only yaw observer V1 | 单独采样，不参与运动决策；方向、正式 motion 共存和同 session 0°/45°重复性已通过 Gate A/B/C/D；hardware wrap 仍未验证 |
 
-验收边界：yaw 仍是无 encoder/homing 的 open-loop session estimate。reconnect/Ping 保留 uncertainty 已由软件测试验证，本轮未再单独硬件复验；未做真实 execution_timeout 或 device_fault / RMT / GPIO / EN / TMC 故障注入；pitch/roll 未验证，Action Engine Phase 2 未实现。
+历史验收边界（Desktop V0.2 checkpoint）：当时 yaw 是无 encoder/homing 的 open-loop session estimate；当前反馈门控状态见本文件顶部与 `PROJECT_STATUS.md`。reconnect/Ping 保留 uncertainty 有软件测试证据；未做真实 execution_timeout 或 device_fault / RMT / GPIO / EN / TMC 故障注入；pitch/roll 未验证。
 
-## 暂不开始的任务
+## 历史暂缓任务记录（当前优先级以本页顶部主线为准）
 
 | 状态 | 任务 | 原因 |
 | --- | --- | --- |
