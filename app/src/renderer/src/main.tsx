@@ -4,6 +4,7 @@ import type { DeviceLog, DeviceState, SerialPortInfo } from '../../shared/device
 import type { CharacterAction } from '../../shared/actions'
 import type { OrchestrationSnapshot } from '../../shared/orchestration'
 import { characterControls, characterVisual, subscribeCharacterState } from './character-state'
+import { CharacterActionButtons, DeviceSafetyPanel, characterCaption } from './device-safety-panel'
 import './style.css'
 
 function App(): React.JSX.Element {
@@ -71,8 +72,6 @@ function App(): React.JSX.Element {
     }
   }
 
-  const status = state.connection === 'connecting' ? '连接中' :
-    state.connection === 'disconnected' ? '未连接' : state.pong ? '在线' : '已连接（未验证设备）'
   const motionActive = state.motion !== null && state.motion.phase !== 'terminal'
   const controls = characterControls(state, character, action !== null || lookPending || stopPending)
   const visual = characterVisual(character)
@@ -158,28 +157,29 @@ function App(): React.JSX.Element {
           </button>
         </div>
         <div role="status">
-          <p>状态：{status}{state.portPath ? ` · ${state.portPath}` : ''}</p>
+          {state.portPath && <p>串口：{state.portPath}</p>}
           <p>设备：{state.pong?.device ?? '—'}</p>
           <p>固件：{state.pong?.fw_version ?? '—'}</p>
           <p>协议：{state.protocolVersion ?? '未声明（请 Ping 确认）'}</p>
           {state.pong && <p>Pong seq：{state.pong.seq}</p>}
         </div>
-        <h3>动作测试</h3>
+        <DeviceSafetyPanel device={state} character={character}
+          localBusy={action !== null || lookPending || stopPending} />
+        <h3>动作控制</h3>
         <p>Look Left：yaw +45°；Look Center：yaw 0°。速度均为 18 deg/s，角度基于励磁后的 session 逻辑参考位置，并由独立反馈参考验证。</p>
-        <div className="controls">
-          <button disabled={controls.lookDisabled}
-            onClick={() => void performCharacterAction('look_left')}>Look Left</button>
-          <button disabled={controls.lookDisabled}
-            onClick={() => void performCharacterAction('look_center')}>Look Center</button>
+        <CharacterActionButtons device={state} character={character}
+          localBusy={action !== null || lookPending || stopPending}
+          stopBusy={stopPending || action !== null}
+          onLeft={() => void performCharacterAction('look_left')}
+          onCenter={() => void performCharacterAction('look_center')}
+          onStop={() => void performCharacterAction('stop')}>
           <button disabled={controls.lookDisabled} onClick={() => void startDemo()}>Look Demo</button>
-          <button disabled={stopPending || action !== null || controls.stopDisabled}
-            onClick={() => void performCharacterAction('stop')}>Stop</button>
-        </div>
+        </CharacterActionButtons>
         <div className="character-preview" data-visual={visual} role="status" aria-label="角色动作状态">
           <span className="character-symbol" aria-hidden="true">
             {visual === 'looking-left' ? '← ◉' : visual === 'looking-center' ? '◉ →' : visual === 'reaction' ? '◉ !' : '◉'}
           </span>
-          <p>角色动作：{visual}</p>
+          <p>角色动作：{characterCaption(character)}</p>
           {character && <p>runId：{character.runId ?? '—'} · revision：{character.revision}
             {' · '}{character.status}{character.terminal ? ` · ${character.terminal.reason}` : ''}</p>}
         </div>
@@ -200,9 +200,6 @@ function App(): React.JSX.Element {
           <p>seq：{state.lastAction.seq}</p>
           {state.lastAction.error && <p>{state.lastAction.error}</p>}
         </div>}
-        {state.positionUncertain && <p role="alert">
-          设备位置已不可确认，绝对 yaw 已禁用。需按独立恢复流程重新建立固件参考；APP 重启、重连或 Ping 不等于重新建立 firmware reference。
-        </p>}
         {notice && <p role="status">{notice}</p>}
         {(error || state.error) && <p role="alert">{error || state.error}</p>}
         <h3>设备日志（最近 300 条）</h3>

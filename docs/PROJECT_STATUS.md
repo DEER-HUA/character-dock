@@ -2,6 +2,16 @@
 
 更新时间：2026-10-09
 
+## 当前交付：CHAR_POSITION_RECOVERY_UX_V1（等待总工程审核）
+
+- 基线 HEAD：`e7aa5f62fac6b029b9fbcbf960403b1a6af4b016`。本轮仅修改 Renderer、增加对应界面测试与本节交接文档；没有提交或推送。
+- 新增“设备与运动状态”区，分别显示连接、运动控制权限、位置参考及最近运动结果。首次默认状态不声明参考可信；UNKNOWN 显示明确停用原因，并展开五步独立恢复说明。角色动作显示中文完成/取消/失败状态。没有恢复、自动回中、校准、重试或绕过锁定的按钮。
+- 状态及按钮权限继续来自现有 DeviceState、Coordinator 快照和 characterControls。连接/Ping/Observer/idle 不作为参考恢复依据；Stop ACK 不作为原 motion terminal 或物理停止依据。Main 安全决策、Firmware、Protocol、SerialConsole、Coordinator Core、ActionEngine、Shutdown 全部未改。
+- 新增 9 项测试渲染实际生产 TSX，并用 production SerialConsole/ActionEngine/Coordinator 驱动 Stop、断线、重连/Ping、未决 motion、真实 completed/true 和 failed/false。原 241 项测试保持不变；APP 250/250 PASS，typecheck/build/diff-check PASS。
+- 真实 Electron 仅在用户声明的 USB 拔出、24V OFF 条件下检查，无 COM 连接、无 motion。观察到未连接、无可信参考宣称、禁用动作、完整可展开恢复说明；默认窗口、最大化及放大字体下未见重叠或遮挡。未取得较窄窗口的独立截图，不声称该尺寸已人工验收。截图存于 `C:/Users/deerhua/.codex/attachments/char-position-recovery-ux-v1/`。窗口正常退出，cleanup 为 idle/no_stop_required，开发进程 exit 0。
+- Stop 后 UNKNOWN、Link Loss 后 UNKNOWN、重连仍锁定、等待 terminal、可信/失败状态只有自动化证据，未在真机界面补测。恢复说明不执行恢复操作，也不是机械绝对零点校准。
+- 结论：**CHAR_POSITION_RECOVERY_UX_READY_FOR_REVIEW**。当前实体仍 UNKNOWN，USB 拔出、24V OFF、APP 已关闭；其它硬件 PENDING / Active Window Close NEEDS_REVIEW 不变。停止等待总工程审核。
+
 ## 当前 checkpoint：CHAR_LINK_LOSS 软件 PASS 与首次 A 场景有限 Hardware PASS
 
 - 本次 checkpoint 的父基线为 `f62337e3924e11e64be855bffd777edd59f59363`。提交前已核对 main、七个获准文件的冻结 SHA-256 全部匹配。Link Loss 软件阶段已获总工程审核通过：34/34 专项、241/241 APP、typecheck/build/diff-check PASS，原 207 项测试文件不变。本轮只更新三份文档并执行软件回归、显式七文件提交与推送；不修改生产代码或测试，不重复硬件实验。新提交身份以 Git HEAD 和 checkpoint 交付报告为准。

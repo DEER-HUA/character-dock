@@ -2,6 +2,13 @@
 
 更新时间：2026-10-09
 
+## 当前交付与下一步：位置 UNKNOWN 恢复 UX
+
+- **CHAR_POSITION_RECOVERY_UX_READY_FOR_REVIEW**：基线 `e7aa5f62fac6b029b9fbcbf960403b1a6af4b016`，仅 Renderer 状态说明、中文角色状态、恢复阅读说明及布局调整；权限沿用现有 characterControls/Main，未添加任何恢复动作或自动运动。
+- 9 项实际生产组件测试覆盖首次未连接、Stop UNKNOWN、Link Loss UNKNOWN、等待真实 terminal、重连/Ping 不恢复、正常可信、失败及五步恢复说明；原 241 项测试不变，APP 250/250、typecheck/build/diff-check PASS。
+- 无设备连接的 Electron 实窗已检查默认、最大化及放大字体布局；未连接、无参考可信宣称、动作禁用和说明可读。较窄窗口未取得独立人工截图；Stop/断线等动态状态仅有自动化证据，不追认真机界面验收。截图目录及详细边界见 PROJECT_STATUS。
+- **下一步仅总工程审核**，本轮未 commit/push。当前实体 UNKNOWN、USB 拔出、24V OFF、APP 已关闭；不得由 UX 说明自行进入位置恢复、COM 连接或硬件实验。Active Window Close 完整协议证据仍 NEEDS_REVIEW；Link Loss 其它硬件分支、correction 异常/边界、DOWNLOAD 根因和 wrap/multi-turn 仍 PENDING。
+
 ## 当前 checkpoint 与下一步：Link Loss 软件 PASS，空闲 USB 拔除有限 PASS
 
 - 父基线为 `f62337e3924e11e64be855bffd777edd59f59363`；本次七文件 checkpoint 已获授权，仅更新三份文档并执行软件回归、显式暂存、commit/push。生产实现及 34 项专项测试保持冻结指纹；软件阶段已获总工程审核通过，专项 34/34、APP 241/241、typecheck/build/diff-check PASS，原 207 项测试不变。实际新 HEAD 以 Git 与交付报告为准。
