@@ -1,10 +1,26 @@
 ﻿# Character Dock 已定决策
 
-更新时间：2026-10-08
+更新时间：2026-10-09
 
 本文档记录已经定死的重要决定。后续 Agent 不要随意推翻；如确实需要改变，必须先向用户说明影响并获得明确确认。
 
-## 当前仓库基线（2026-10-08）
+## Shutdown Observability 边界（2026-10-09）
+
+- 基于稳定 HEAD `b16be731f36bb89ab1769095b8e2e32066939b08`，复用现有 Main logger 与已有 SerialConsole log callback，清理期间输出原始协议 TX/RX及结构化清理摘要；不新增串口订阅，不重构事务，不新增 await、锁或动作，不调整 callback 结算顺序。
+- 原始消息、StopResult 与原 motion terminal 分开记录。Stop ACK 仅为 Stop accepted；只有已有生产路径匹配的 terminal 才记录 protocol terminal confirmed。摘要中的 `confirmed` scope 为 `protocol_and_transport_only`；外部物理停止未独立测量，不能由 ACK、正常退出或无 timeout 推断。
+- 清理开始记录实际触发入口（window_close/before_quit/disconnect）；共享清理沿用首次 trigger。未取得的字段明确 `not_exposed`，没有原 terminal 记 `not_confirmed`；fallback 明确 `unconfirmed`，迟到回调不改写已结束摘要。5000 ms 共同等待与 1000 ms disconnect 预算继续为 provisional。
+- 上次 active-window-close 现场表现符合预期，但缺少实际 Stop ACK/原 terminal/最终快照，Gate 仍 **NEEDS_REVIEW**。本轮增强只服务未来证据采集，不追认历史硬件 PASS。新增软件测试验证生产路径，不能替代新一次现场协议证据。
+
+## 当前 Character Action 硬件验收状态（2026-10-09）
+
+- **CHAR_E2E_1B_GATE_B_PASS**：真实 APP × ESP32 Look Demo 完成初始化 0°、+45°、reaction、回中 0°；三笔 yaw 均为匹配 terminal `completed / position_valid=true`。用户确认方向、平顺性与视觉表现正常。
+- 正反向正常 correction/reverify 分支均硬件 PASS：+45° 初始 error +0.879°，+8 pulses 后 reverify error +0.088°、completed/true；回中初始 error −0.879°，−8 pulses 后 reverify error 0°、completed/true。此决定只覆盖这两个正常分支，不代表超限/失败等全部 correction 分支。
+- Active Stop 核心硬件与软件行为 PASS：Stop ACK 独立于原 motion terminal；原 motion `stopped / position_valid=false`，实体停止且没有发 Demo 后续回中 yaw；APP 位置 UNKNOWN、绝对 yaw 禁用。最终 Demo UI 文字未被用户当时直接观察，后续只读 UI 状态审计通过。
+- UNKNOWN 位置恢复曾 PASS：完全断电后由用户手动将机构放至认可的机械正前方，再 USB 冷启动；Observer 建立新启动参考，首次 Look Center `completed / position_valid=true`，feedback reference 建立、verify error=0，无异常旋转或振动。这不是机械绝对零位校准。
+- 后续 Active Window Close 测试发生在上述恢复之后，实体在运动中途停止，故**当前物理位置是 UNKNOWN**。目前 24V OFF、APP 关闭；恢复验收只证明当时建立成功，不代表此后当前位置可信。
+- **CHAR_E2E_1D_ACTIVE_WINDOW_CLOSE 仍 NEEDS_REVIEW**：用户确认关闭窗口时电机仍运动，关闭后及时停止、未观察到回中、Electron 正常退出并安全关闭 24V；当次 Stop TX/ACK、原 motion stopped/false terminal 与 Coordinator 最终快照未取得。新增日志不可追认。其它 correction 边界/失败、断线/异常反馈、DOWNLOAD 根因、AS5600 wrap/multi-turn 仍 PENDING。
+
+## 历史仓库基线快照（2026-10-08；当前硬件状态见上节）
 
 - Orchestration V1 software integration 已通过：Core **PRE-INTEGRATION PASS**（P1 reentrant notification blocker CLOSED）、Integration Gate 1 **PRE-SHUTDOWN PASS**、Integration Gate 2 **PRE-ELECTRON PASS**（P1 pending Connect resurrection blocker CLOSED）。No-COM Electron GUI Gate 1 **PASS**；该结果不代表真实硬件验收。
 - APP 回归 **197/197 PASS**，typecheck/build/diff-check PASS。用户确认 GUI 正常、无白屏、未自动动作并手动关闭；Electron Main/Renderer、开发 watcher 已退出，5173 端口已释放，无退出递归。

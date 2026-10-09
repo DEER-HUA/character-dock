@@ -1,8 +1,21 @@
 ﻿# Character Dock 项目状态
 
-更新时间：2026-10-08
+更新时间：2026-10-09
 
-## 当前工作区：Character Action Orchestration V1 最终软件 checkpoint
+## 当前验收状态：Orchestration V1 与 Character Action E2E
+
+- 当前稳定 HEAD：`b16be731f36bb89ab1769095b8e2e32066939b08`。Shutdown observability 生产审计未发现新增 P1；本轮只修正三份项目文档，不改变既有未提交实现与测试。
+- **Software PASS**：Orchestration Core、IPC/Renderer、Graceful Shutdown 与 pending Connect 修复已通过各自软件审计；APP 207/207、typecheck、build、diff-check PASS（本次仅文档修改，未重跑 APP 回归）。No-COM Electron GUI PASS；不代表硬件安全 PASS。
+- **Hardware PASS — CHAR_E2E_1B_GATE_B**：APP × ESP32 完整 Look Demo 真机验证通过：本 boot 初始化 0° → +45° → reaction → 回中 0°。三笔 yaw 均收到匹配 terminal `completed / position_valid=true`。用户确认方向、动作平顺和视觉表现正常。
+- **Hardware PASS — 正反向正常 correction/reverify**：+45° 初始误差 +0.879°，执行 +8 pulses，reverify 误差 +0.088°，`completed/true`；回中 0° 初始误差 −0.879°，执行 −8 pulses，reverify 误差 0°，`completed/true`。这证明本次两个正常纠偏分支；不代表超限、失败及所有 correction 分支均已验证。
+- **Hardware + Software PASS — Active Stop 核心**：运动中手动 Stop 后，Stop ACK 与原 motion terminal 分离；原 motion 为 `stopped / position_valid=false`。用户确认实体停止、未发 Demo 后续回中 yaw；APP 位置 UNKNOWN 并禁用绝对 yaw。Coordinator/UI 状态只读审计通过。用户当时未观察 Demo 最终状态文字，不能声称亲眼看到该文字。
+- **Hardware PASS — UNKNOWN 位置恢复（历史验收，不表示当前位置可信）**：完全断电后，用户将机构调整至认可的机械正前方；USB 冷启动后 Observer 建立新启动参考，首次 Look Center 得到 `completed / position_valid=true`，feedback reference 成功建立、verify error=0。用户确认无异常旋转或振动。此流程不是机械绝对零点校准。
+- **Partial / NEEDS_REVIEW — CHAR_E2E_1D_ACTIVE_WINDOW_CLOSE**：用户确认窗口关闭时实体仍运动，关闭后及时停止、未观察到回中，Electron 正常退出并安全关闭 24V。但当次没有原始 Stop TX/ACK 完整证据、原 motion `stopped/false` terminal 或 Coordinator 最终快照。后续日志增强只服务未来验收，不能追认历史消息；窗口关闭完整真机协议证据仍待补。
+- **当前物理位置 UNKNOWN**：上述位置恢复 PASS 之后，Active Window Close 测试又使实体在运动中途停止。因此当前位置重新视为 UNKNOWN。当前 24V OFF、APP 关闭；重新建立固件 reference 并由用户确认安全恢复前，不发送绝对 yaw。
+- **PENDING**：Active Window Close 完整协议证据；correction 超限/失败等其它分支；断线及异常反馈场景；偶发 DOWNLOAD 启动模式根因；AS5600 wrap/multi-turn。不要将软件清理完成或 Electron 退出写成物理停止确认。
+- Shutdown 可观测性增强复用 Main logger 与已有 SerialConsole 协议日志，记录实际 trigger、motion identity、独立 StopResult、匹配 terminal、Coordinator 终态与预算结果。Stop ACK 不替代原 terminal；fallback 记录 `unconfirmed`。`confirmed` 的日志范围仅为协议与 transport，不是独立物理停止测量。
+
+## 历史工作区：Character Action Orchestration V1 最终软件 checkpoint
 
 - 稳定功能基线为 `105ed77563645ea3a2af43ea2598631431595b90`。本次保留既有未提交的 Orchestration V1 实现、测试和文档；软件集成最终结论为 **ORCHESTRATION V1 SOFTWARE INTEGRATION PASS**。
 - Orchestration Core：**PRE-INTEGRATION PASS**；P1 reentrant notification blocker CLOSED。Integration Gate 1：**PRE-SHUTDOWN PASS**。Integration Gate 2：**PRE-ELECTRON PASS**；P1 pending Connect resurrection blocker CLOSED。
@@ -28,7 +41,7 @@
 - 软件验证：`character-action-coordinator.test.mjs` **58/58 PASS**，APP 全套 **115/115 PASS**（原 57 + Coordinator 58），typecheck/build/diff-check PASS。初始核心验证为51/108项；本轮新增7项、调整3项，覆盖 P1 A～E 与 stopped terminal 先于 Stop Promise（true/false）。A/D 在修复前确定性失败、修复后通过；production Coordinator/ActionEngine/SerialConsole 配合 fake port，断言 perform、JSON writes 和状态无副作用，无真实 sleep。
 - 本轮未接入 main IPC、preload、Renderer、窗口退出、app quit 或 graceful shutdown；Coordinator 只由 host tests 调用。未运行 APP、未开真实 COM、未做 motor/24V 操作，Firmware 与冻结协议未修改。下一步先审核核心，再进入 Integration Gate（必须解决 graceful shutdown 与有界 fallback）。
 
-## 当前代码稳定基线：Yaw Closed-loop V1（checkpoint `7ddc61e`）
+## 历史代码基线快照：Yaw Closed-loop V1（checkpoint `7ddc61e`）
 
 - 本轮文档基线对应已验收代码 checkpoint：`7ddc61e feat(firmware): add feedback-verified yaw closed loop v1`；Yaw Closed-loop V1 已提交。`eff8c38` 是 YC2 历史 checkpoint，不是当前代码基线。本次 cleanup 仅提交上下文文档，Git HEAD 将前进至该文档提交、父级功能 checkpoint 仍为 `7ddc61e`。本次开始时 tracked files clean，另有两个既有 `.vscode/` 目录 untracked。环境为 ESP-IDF v5.5.5、esp32s3、16MB Flash，未新增第三方依赖。
 - Protocol V0.1 与 V0.2 均 FROZEN；本 checkpoint 没有修改协议文件或 wire contract。Firmware Yaw Closed-loop V1 状态为 **SOFTWARE PASS / PRE_HARDWARE PASS / FEEDBACK-GATED COMPLETION HW PASS / BOUNDED CORRECTION HW PENDING**。

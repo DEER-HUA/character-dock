@@ -1,8 +1,22 @@
 ﻿# Character Dock 下一步任务
 
-更新时间：2026-10-08
+更新时间：2026-10-09
 
-当前已验收代码 checkpoint：`7ddc61e feat(firmware): add feedback-verified yaw closed loop v1`。Firmware Yaw Closed-loop V1 已提交，当前状态 **SOFTWARE PASS / PRE_HARDWARE PASS / FEEDBACK-GATED COMPLETION HW PASS / BOUNDED CORRECTION HW PENDING**。旧 `eff8c38` 是历史 YC2 checkpoint；不再是当前功能基线。本轮文档同步提交会成为新的 Git HEAD，不改变该代码 checkpoint。
+## 当前主线：E2E 剩余证据与边界
+
+- 稳定 HEAD：`b16be731f36bb89ab1769095b8e2e32066939b08`。Character Action 正常 Look Demo（0°→+45°→reaction→0°）、正反向正常 correction/reverify、运动中手动 Stop 核心行为、UNKNOWN 位置恢复均已按本页与 [PROJECT_STATUS.md](PROJECT_STATUS.md) 中记录的范围真机 PASS。
+- `CHAR_E2E_1D_ACTIVE_WINDOW_CLOSE` **NEEDS_REVIEW**：现场运动停止与退出结果符合预期，但缺少当次完整 Stop TX/ACK、原 motion `stopped/false` terminal 和 Coordinator 最终快照。未来可观测性日志不追认历史协议证据。
+- 当前实体位置为 **UNKNOWN**：位置恢复验收发生在后续 active-window-close 中途停止之前，不能作为当前可信位置。24V OFF、APP 关闭；任何绝对 yaw 前必须另行完成恢复流程。
+| 状态 | 后续任务 | 验收边界 |
+| --- | --- | --- |
+| TODO | Active Window Close 协议证据复核 | 经总工程授权后采集实际 Stop、原 motion terminal、Coordinator 终态；若不能复现则保留 NEEDS_REVIEW，不推断物理停止 |
+| TODO | correction 其它边界与故障分支 | 正反向正常 correction/reverify 已硬件 PASS；超限、失败及其它未测分支仍待验证 |
+| TODO | 断线、异常反馈及启动故障调查 | 记录各故障分支实际结果；偶发 DOWNLOAD 根因仍未确定 |
+| TODO | AS5600 wrap/multi-turn 验证 | 另行定义并授权安全测试；目前 NOT VERIFIED |
+
+以上为本轮当前任务状态；下方更早的 checkpoint 与阶段记录是历史快照。不得因历史记录中的“尚未触发 correction”或“所有 APP×ESP32 E2E 待验收”等旧描述覆盖当前已通过范围。
+
+历史 Firmware 基线：`7ddc61e feat(firmware): add feedback-verified yaw closed loop v1`。该 checkpoint 当时的 bounded correction/reverify 状态为 PENDING；本页当前硬件验收已将其中正反向正常纠偏分支更新为 PASS，超限/失败等其它分支仍 PENDING。
 
 Protocol V0.1/V0.2 均 FROZEN。Firmware `completed / position_valid=true` 现在须经过 AS5600 fresh endpoint feedback verify。+15°：primary 133 pulses、measured 14.766°、error +0.234°、0 correction、completed/true；+45°：primary 400 pulses、measured 45.176°、error −0.176°、0 correction、completed/true。Correction/reverify 真机路径尚未触发，保持 PENDING（不是 PASS/FAIL），Pre-PCB Freeze 前关闭。
 
@@ -12,7 +26,7 @@ AS5600 yaw encoder standalone bring-up 与正式固件 yaw observer V1：**DONE*
 
 AS5600 observer V1 checkpoint 为 `f93bc27`。Yaw Startup Reference Semantics V1 已通过 119/119 host tests、ESP-IDF build 与 SR-1。Yaw Characterization V2 基于稳定 HEAD `f85e8ec` 完成 Energized Reference 的 12 笔数据采集，状态 **YC2_DATA_PASS**；observer 仍 READ-ONLY。
 
-## 当前主任务：APP × ESP32 Character Action E2E Gate
+## 历史任务快照：APP × ESP32 Character Action E2E Gate（后续结果见当前主线）
 
 Character Action Orchestration V1 软件集成已通过：Core PRE-INTEGRATION、Gate 1 PRE-SHUTDOWN、Gate 2 PRE-ELECTRON；两个 P1 blocker 均 CLOSED。No-COM Electron GUI Gate 通过，用户确认界面正常、无白屏、串口状态正常、无自动动作并关闭窗口；Electron Main/Renderer 与 watcher 均退出，5173 端口释放。APP 197/197 tests、typecheck、build、diff-check PASS。
 
@@ -22,8 +36,8 @@ Character Action Orchestration V1 软件集成已通过：Core PRE-INTEGRATION�
 | --- | --- | --- |
 | DONE | Character Action Orchestration V1 software integration | Core + IPC/Renderer + graceful shutdown；APP 197/197、typecheck/build/diff-check PASS；两个 P1 blocker CLOSED |
 | DONE | No-COM Electron GUI Gate 1 | 用户现场确认界面、离线状态和手动关闭正常；无硬件 PASS 声明 |
-| TODO | APP × ESP32 Character Action E2E Gate | 真机验证角色动作、真实运动 Stop/Cancel、运动期间窗口关闭与断线/异常路径；按动作逐项验收并保留物理观察记录 |
-| TODO | Bounded correction/reverify hardware gate | correction 与 reverify 硬件分支仍待验收；不得将未触发路径标记 PASS/FAIL |
+| TODO（历史快照） | APP × ESP32 Character Action E2E Gate | 当时尚待真机验收；当前已完成范围和剩余证据见本页开头 |
+| TODO（历史快照） | Bounded correction/reverify hardware gate | 当时尚未真机触发；当前正反向正常分支已 PASS，其它边界仍待验收 |
 | TODO | Hardware wrap verification | Hardware wrap NOT VERIFIED；另行制定安全测试与验收边界 |
 位置依赖的下一物理 step 只有在 `outcome === 'completed' && positionValid === true` 后启动。Stop ACK 不结束原 motion；取消后不继续 future step。视觉 cue 与硬件请求在同一 logical start 发起，不承诺微秒级物理同步。shutdown 已使用 Stop/terminal 共同等待5000ms及disconnect等待1000ms，均为 provisional，仅用于清理，不改变正常 motion timeout。
 

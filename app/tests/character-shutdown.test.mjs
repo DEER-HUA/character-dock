@@ -70,12 +70,21 @@ const terminal = (c, request, outcome = 'stopped', valid = false) => c.port.rece
   seq: request.seq, motion_id: request.motion_id, outcome, position_valid: valid,
   ...(outcome === 'failed' ? { failure_code: 'device_fault' } : {}) })
 const event = () => ({ prevented: 0, preventDefault() { this.prevented++ } })
+const evidence = (c, name) => c.logs.filter((line) => line.startsWith('Character cleanup evidence: '))
+  .map((line) => JSON.parse(line.slice('Character cleanup evidence: '.length)))
+  .filter((entry) => !name || entry.event === name)
+const wireEvidence = (c) => evidence(c, 'protocol').map((entry) => ({
+  direction: entry.text.slice(0, 2), message: JSON.parse(entry.text.slice(3)), timestamp: entry.timestamp,
+}))
 
 async function fixture(t, options = {}) {
   const timer = new FakeTimer()
   const port = new FakePort()
   const logs = [], deviceLogs = [], events = [], states = [], createdPorts = []
-  const device = new SerialConsole((state) => { states.push(state); options.onState?.(state, device) }, (log) => deviceLogs.push(log), {
+  const device = new SerialConsole((state) => { states.push(state); options.onState?.(state, device) }, (log) => {
+    deviceLogs.push(log)
+    shutdown.observeProtocolLog(log)
+  }, {
     listPorts: options.listPorts ?? (async () => [{ path: port.path }]),
     createPort: () => { const created = options.createPort?.() ?? port; createdPorts.push(created); return created },
     requestTimeoutMs: options.requestTimeoutMs ?? 20_000 })
@@ -949,8 +958,8 @@ for (const mode of ['throw', 'reject']) {
 test('Electron production close/before-quit/Disconnect wiring shares one shutdown controller', async () => {
   const source = await readFile(new URL('../src/main/index.ts', import.meta.url), 'utf8')
   assert.equal((source.match(/new CharacterShutdown\(/g) ?? []).length, 1)
-  assert.match(source, /window\.on\('close', \(event\) => characterShutdown\.handleExit\(event\)\)/)
-  assert.match(source, /app\.on\('before-quit', \(event\) => \{\s*characterShutdown\.handleExit\(event\)/)
+  assert.match(source, /window\.on\('close', \(event\) => characterShutdown\.handleExit\(event, 'window_close'\)\)/)
+  assert.match(source, /app\.on\('before-quit', \(event\) => \{\s*characterShutdown\.handleExit\(event, 'before_quit'\)/)
   assert.match(source, /characterShutdown\.requestDisconnect\(\)/)
   assert.match(source, /exit: \(\) => app\.exit\(0\)/)
   assert.match(source, /characterShutdown\.connect\(path\)/)
@@ -1106,5 +1115,252 @@ test('real Main module: pending Connect + Disconnect + window close cannot resur
   assert.equal(c.timer.jobs.length, budgetCount)
   assert.equal(c.shutdown.isBlocked(), true)
   assert.equal(c.disconnects(), 0)
+  assert.equal(c.exits(), 1)
+})
+
+test('observability: real Main close records Stop ACK separately while original terminal is still pending', async (t) => {
+  const c = await mainFixture(t)
+  const demo = c.invoke(deviceIPC.startCharacterDemo)
+  const motion = c.port.writes.at(-1)
+  ack(c, motion)
+  c.window.emit('close', event())
+  const done = c.shutdown.requestExit()
+  const stop = c.port.writes.at(-1)
+  assert.equal(stop.type, 'stop')
+  assert.notEqual(stop.seq, motion.seq)
+  const start = evidence(c, 'start')[0]
+  assert.equal(start.trigger, 'window_close')
+  assert.equal(start.active_motion, true)
+  assert.equal(start.seq, motion.seq)
+  assert.equal(start.motion_id, motion.motion_id)
+  assert.equal(evidence(c, 'cancel')[0].submission, 'submitted')
+  assert.equal(evidence(c, 'cancel')[0].stop, 'requested')
+  ack(c, stop)
+  await flush()
+  assert.equal(c.exits(), 0)
+  assert.equal(c.disconnects(), 0)
+  assert.equal(evidence(c, 'finish').length, 0)
+  assert.equal(evidence(c, 'original_motion').length, 0)
+  assert.ok(wireEvidence(c).some(({ direction, message }) => direction === 'RX' &&
+    message.type === 'ack' && message.seq === stop.seq && message.request_type === 'stop'))
+  assert.equal(evidence(c).some((entry) => entry.physical_stop === 'confirmed'), false)
+  terminal(c, motion)
+  await done
+  assert.equal((await demo).outcome, 'stopped')
+  const stopResult = evidence(c, 'stop')[0], original = evidence(c, 'original_motion')[0]
+  assert.equal(stopResult.status, 'accepted')
+  assert.equal(stopResult.ack, 'accepted')
+  assert.equal(stopResult.seq, stop.seq)
+  assert.equal(stopResult.physical_stop, 'not_inferred_from_stop_ack')
+  assert.equal(original.seq, motion.seq)
+  assert.equal(original.motion_id, motion.motion_id)
+  assert.equal(original.terminal, 'confirmed')
+  assert.equal(original.outcome, 'stopped')
+  assert.equal(original.position_valid, false)
+  const finish = evidence(c, 'finish')[0]
+  assert.equal(finish.completion, 'confirmed')
+  assert.equal(finish.confirmation_scope, 'protocol_and_transport_only')
+  assert.equal(finish.coordinator_outcome, 'stopped')
+  assert.equal(finish.physical_stop, 'not_independently_measured')
+  assert.equal(c.port.writes.filter((r) => r.type === 'motion').length, 1)
+  assert.equal(wireEvidence(c).filter(({ direction, message }) => direction === 'TX' && message.type === 'stop').length, 1)
+  assert.ok(wireEvidence(c).every(({ timestamp }) => typeof timestamp === 'string'))
+})
+
+test('observability: original stopped terminal before Stop ACK preserves both identities and ownership', async (t) => {
+  const c = await fixture(t)
+  const demo = c.demo(), motion = c.motions()[0]
+  ack(c, motion)
+  const done = c.shutdown.requestExit('window_close'), stop = c.stops()[0]
+  terminal(c, motion)
+  await flush()
+  assert.equal(c.coordinator.getSnapshot().status, 'canceling')
+  assert.equal(c.disconnects(), 0)
+  assert.equal(evidence(c, 'finish').length, 0)
+  const rawTerminal = wireEvidence(c).find(({ message }) => message.type === 'motion_result').message
+  assert.equal(rawTerminal.seq, motion.seq)
+  assert.equal(rawTerminal.motion_id, motion.motion_id)
+  ack(c, stop)
+  await done
+  assert.equal((await demo).outcome, 'stopped')
+  assert.equal(evidence(c, 'stop')[0].seq, stop.seq)
+  assert.equal(evidence(c, 'original_motion')[0].seq, motion.seq)
+  assert.equal(evidence(c, 'original_motion')[0].position_valid, false)
+  assert.equal(c.motions().length, 1)
+})
+
+test('observability: ACK-only 5000ms boundary remains unconfirmed and late terminal cannot rewrite evidence', async (t) => {
+  const c = await fixture(t)
+  const demo = c.demo(), motion = c.motions()[0]
+  ack(c, motion)
+  const done = c.shutdown.requestExit('window_close'), stop = c.stops()[0]
+  ack(c, stop)
+  await flush()
+  c.timer.advance(4999)
+  assert.equal(evidence(c, 'finish').length, 0)
+  assert.equal(c.exits(), 0)
+  c.timer.advance(1)
+  const report = await done
+  await demo
+  assert.equal(report.physicalStopUnconfirmed, true)
+  assert.equal(evidence(c, 'stop')[0].ack, 'accepted')
+  assert.equal(evidence(c, 'original_motion')[0].terminal, 'not_confirmed')
+  assert.equal(evidence(c, 'original_motion')[0].position_valid, 'not_exposed')
+  const finish = evidence(c, 'finish')[0]
+  assert.equal(finish.completion, 'timeout')
+  assert.equal(finish.bounded_fallback, true)
+  assert.equal(finish.physical_stop, 'unconfirmed')
+  const saved = evidence(c)
+  ack(c, stop)
+  terminal(c, motion)
+  c.timer.advance(20_000)
+  await flush()
+  assert.deepEqual(evidence(c), saved)
+  assert.deepEqual(c.shutdown.getLastReport(), report)
+  assert.equal(c.exits(), 1)
+  assert.equal(c.motions().length, 1)
+})
+
+test('observability: idle Main close reports no_stop_required without invented wire evidence', async (t) => {
+  const c = await mainFixture(t)
+  c.window.emit('close', event())
+  await c.shutdown.requestExit()
+  assert.equal(evidence(c, 'start')[0].trigger, 'window_close')
+  assert.equal(evidence(c, 'start')[0].active_motion, false)
+  assert.equal(evidence(c, 'cancel')[0].submission, 'not_required')
+  assert.equal(evidence(c, 'stop')[0].status, 'no_stop_required')
+  assert.equal(evidence(c, 'stop')[0].seq, 'not_exposed')
+  assert.equal(evidence(c, 'original_motion')[0].terminal, 'not_required')
+  assert.equal(evidence(c, 'finish')[0].physical_stop, 'not_applicable')
+  assert.equal(wireEvidence(c).length, 0)
+  assert.equal(c.port.writes.filter((r) => r.type === 'stop').length, 0)
+  assert.equal(c.exits(), 1)
+})
+
+test('observability: repeated before-quit and close share one trigger, deadline, Stop and exit', async (t) => {
+  const c = await mainFixture(t)
+  const demo = c.invoke(deviceIPC.startCharacterDemo), motion = c.port.writes.at(-1)
+  ack(c, motion)
+  c.app.emit('before-quit', event())
+  c.window.emit('close', event())
+  c.app.emit('before-quit', event())
+  const done = c.shutdown.requestExit(), stop = c.port.writes.at(-1)
+  assert.equal(evidence(c, 'start').length, 1)
+  assert.equal(evidence(c, 'start')[0].trigger, 'before_quit')
+  assert.equal(c.timer.jobs.filter((job) => job.ms === 5000).length, 1)
+  ack(c, stop)
+  terminal(c, motion)
+  await done
+  await demo
+  assert.equal(evidence(c, 'finish').length, 1)
+  assert.equal(evidence(c, 'finish')[0].trigger, 'before_quit')
+  assert.equal(c.port.writes.filter((r) => r.type === 'stop').length, 1)
+  assert.equal(c.port.writes.filter((r) => r.type === 'motion').length, 1)
+  assert.equal(c.disconnects(), 1)
+  assert.equal(c.exits(), 1)
+})
+
+test('observability: pending Connect Disconnect escalates to close without epoch resurrection or late log changes', async (t) => {
+  const enumeration = deferred()
+  const c = await mainFixture(t, { connected: false, listPorts: () => enumeration.promise })
+  const connected = c.invoke(deviceIPC.connect, c.port.path)
+  const canceled = assert.rejects(connected)
+  const disconnect = c.invoke(deviceIPC.disconnect)
+  const fallback = assert.rejects(disconnect)
+  assert.equal(evidence(c, 'start')[0].trigger, 'disconnect')
+  c.window.emit('close', event())
+  c.app.emit('before-quit', event())
+  const done = c.shutdown.requestExit()
+  c.timer.advance(5000)
+  const report = await done
+  await fallback
+  const saved = evidence(c)
+  assert.equal(evidence(c, 'finish')[0].completion, 'timeout')
+  assert.equal(evidence(c, 'finish')[0].physical_stop, 'unconfirmed')
+  assert.equal(evidence(c, 'stop')[0].status, 'no_stop_required')
+  enumeration.resolve([{ path: c.port.path }])
+  await canceled
+  await flush()
+  assert.deepEqual(evidence(c), saved)
+  assert.deepEqual(c.shutdown.getLastReport(), report)
+  assert.equal(c.port.openCalls, 0)
+  assert.equal(c.port.writes.length, 0)
+  assert.equal(c.device.getState().connection, 'disconnected')
+  assert.equal(c.shutdown.isBlocked(), true)
+  assert.equal(c.exits(), 1)
+})
+
+test('observability: reaction hold cancellation has no Stop and cannot misattribute previous terminal', async (t) => {
+  const c = await fixture(t)
+  const demo = c.demo(), motion = c.motions()[0]
+  ack(c, motion)
+  terminal(c, motion, 'completed', true)
+  await flush()
+  const oldCallback = c.timer.jobs.find((job) => job.ms === 500).callback
+  await c.shutdown.requestExit('window_close')
+  oldCallback()
+  assert.equal((await demo).outcome, 'canceled')
+  assert.equal(evidence(c, 'stop')[0].status, 'no_stop_required')
+  assert.equal(evidence(c, 'original_motion')[0].terminal, 'not_required')
+  assert.equal(evidence(c, 'original_motion')[0].seq, 'not_exposed')
+  assert.equal(c.stops().length, 0)
+  assert.equal(c.motions().length, 1)
+})
+
+test('observability: Stop rejection is failed evidence while original completed cannot revive Demo', async (t) => {
+  const c = await fixture(t)
+  const demo = c.demo(), motion = c.motions()[0]
+  ack(c, motion)
+  const done = c.shutdown.requestExit(), stop = c.stops()[0]
+  c.port.receive({ type: 'error', seq: stop.seq, code: 'device_fault', message: 'fake Stop failure' })
+  terminal(c, motion, 'completed', true)
+  await done
+  assert.equal((await demo).outcome, 'canceled')
+  assert.equal(evidence(c, 'stop')[0].status, 'failed')
+  assert.equal(evidence(c, 'stop')[0].ack, 'not_confirmed')
+  assert.equal(evidence(c, 'stop')[0].seq, stop.seq)
+  assert.equal(evidence(c, 'stop')[0].error_code, 'device_fault')
+  assert.equal(evidence(c, 'original_motion')[0].outcome, 'completed')
+  assert.equal(evidence(c, 'finish')[0].coordinator_outcome, 'canceled')
+  assert.equal(c.motions().length, 1)
+})
+
+test('observability: missing Stop ACK is unknown even with an authentic original stopped terminal', async (t) => {
+  const c = await fixture(t)
+  const demo = c.demo(), motion = c.motions()[0]
+  ack(c, motion)
+  const done = c.shutdown.requestExit()
+  terminal(c, motion)
+  await flush()
+  c.timer.advance(5000)
+  await done
+  await demo
+  assert.equal(evidence(c, 'stop')[0].status, 'unknown')
+  assert.equal(evidence(c, 'stop')[0].seq, 'not_exposed')
+  assert.equal(evidence(c, 'stop')[0].ack, 'not_confirmed')
+  assert.equal(evidence(c, 'original_motion')[0].outcome, 'stopped')
+  assert.equal(evidence(c, 'original_motion')[0].position_valid, false)
+  assert.equal(evidence(c, 'finish')[0].physical_stop, 'unconfirmed')
+  assert.equal(wireEvidence(c).filter(({ direction, message }) => direction === 'TX' && message.type === 'stop').length, 1)
+})
+
+test('observability: disconnect timeout reports its separate 1000ms budget and ignores late completion', async (t) => {
+  const c = await fixture(t)
+  c.port.closeMode = 'hang'
+  const done = c.shutdown.requestExit('window_close')
+  await flush()
+  c.timer.advance(999)
+  assert.equal(evidence(c, 'finish').length, 0)
+  c.timer.advance(1)
+  const report = await done
+  assert.equal(evidence(c, 'finish')[0].motion_wait, 'settled')
+  assert.equal(evidence(c, 'finish')[0].disconnect, 'timeout')
+  assert.equal(evidence(c, 'finish')[0].physical_stop, 'unconfirmed')
+  const saved = evidence(c)
+  c.port.finishClose()
+  await flush()
+  assert.deepEqual(evidence(c), saved)
+  assert.deepEqual(c.shutdown.getLastReport(), report)
+  assert.equal(c.disconnects(), 1)
   assert.equal(c.exits(), 1)
 })

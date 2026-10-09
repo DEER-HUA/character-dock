@@ -19,6 +19,7 @@ const consoleDevice = new SerialConsole(
   },
   (log) => {
     sendToRenderer(deviceIPC.log, log)
+    characterShutdown.observeProtocolLog(log)
   },
 )
 const actionEngine = new ActionEngine(consoleDevice)
@@ -84,7 +85,7 @@ function createWindow(): void {
     },
   })
   mainWindow = window
-  window.on('close', (event) => characterShutdown.handleExit(event))
+  window.on('close', (event) => characterShutdown.handleExit(event, 'window_close'))
   window.on('closed', () => { mainWindow = null })
   window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
   window.webContents.on('will-navigate', (event) => event.preventDefault())
@@ -106,7 +107,7 @@ app.whenReady().then(() => {
 })
 
 app.on('before-quit', (event) => {
-  characterShutdown.handleExit(event)
+  characterShutdown.handleExit(event, 'before_quit')
 })
 
 app.on('window-all-closed', () => {
