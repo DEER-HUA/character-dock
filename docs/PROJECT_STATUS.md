@@ -2,17 +2,53 @@
 
 更新时间：2026-10-09
 
+## 当前 checkpoint：CHAR_LINK_LOSS 软件 PASS 与首次 A 场景有限 Hardware PASS
+
+- 本次 checkpoint 的父基线为 `f62337e3924e11e64be855bffd777edd59f59363`。提交前已核对 main、七个获准文件的冻结 SHA-256 全部匹配。Link Loss 软件阶段已获总工程审核通过：34/34 专项、241/241 APP、typecheck/build/diff-check PASS，原 207 项测试文件不变。本轮只更新三份文档并执行软件回归、显式七文件提交与推送；不修改生产代码或测试，不重复硬件实验。新提交身份以 Git HEAD 和 checkpoint 交付报告为准。
+- **CHAR_LINK_LOSS_A_IDLE_USB_DISCONNECT_PASS**：依据总工程本次交接的现场及终端证据记录。用户确认 24V OFF、底座始终静止；COM7 Connect 成功，Ping/Pong seq=1 匹配，device=character_dock、protocol_version=0.2；可见 AS5600 MD=1、ML=0、MH=0、continuity=1。
+- 用户只拔 USB 一次；APP 立即报告 Transport lost，位置 UNKNOWN、绝对 yaw 禁用，无自动 motion 观察。用户正常关闭 Electron，Shutdown freeze/finish 各一次；active_motion=false、stop=no_stop_required、original_terminal=not_required、disconnect=done、completion=confirmed、confirmation_scope=protocol_and_transport_only。终端返回 PowerShell 提示符；USB 未重新插入，APP 已关闭，24V 保持 OFF。
+- **PASS 范围仅限 24V OFF、无运动时，USB 拔除导致通信中断并预计同时使 ESP32 失去供电的组合事件**。控制器是否失电未作独立电气测量；不声明纯通信断线、ESP32 持续运行时断线、运动中断线、物理停止机制或机械位置恢复 PASS。cleanup confirmed 仅表示协议与 transport 范围，不是物理停止验证。
+- **当前位置仍 UNKNOWN**；没有执行位置恢复，下一次绝对 yaw 前仍需独立授权。此前 CHAR_E2E_1D_ACTIVE_WINDOW_CLOSE 保持 NEEDS_REVIEW；Link Loss 其它故障分支、持续供电下的纯通信断线、运动中断线、异常反馈、correction 其它异常/边界、DOWNLOAD 根因、AS5600 wrap/multi-turn 仍 PENDING。不得由本次有限 PASS 扩大硬件结论。
+
+## 历史软件阶段：CHAR_LINK_LOSS 风险摘要修复（当时等待最终审核，现已通过）
+
+- 稳定 HEAD 保持 `f62337e3924e11e64be855bffd777edd59f59363`，所有既有未提交修改保留。总工程批准一次冻结例外，仅修复 CharacterShutdown 的 physicalStopUnconfirmed 风险判定和直接对应日志；未解除 Shutdown 其它冻结边界。
+- hadMotion 和 stopRequired 原判定不变。通过已有 DeviceState.motion 的 terminal/unknown 记录判定 priorMotionUnknown；最终运动风险为此前 unknown 或原有活动 motion 未确认风险。串口真实关闭成功不能清除此风险。普通无 motion 断线正常清理不产生 unknown motion 风险；历史 completed 不被改写，也不因当前位置 UNKNOWN 自动变成未知运动。
+- start/original_motion/finish 日志保留此前 unknown 的真实 seq/motion_id，原 terminal 记 not_confirmed、action_result=unknown、position_valid=not_exposed、physical_stop=unconfirmed；成功 transport cleanup 仍可 disconnect=done，但风险摘要 completion=provisional、physicalStopUnconfirmed=true。该标记表示没有停止确认，不断言电机仍在运动，不伪造 firmware terminal 或物理安全证据。
+- 上轮失败回归已独立复验修复前 FAIL、修复后 PASS。加强现有测试，未新增重复测试：accepted/unknown 后关闭成功、关闭失败、1000 ms timeout、普通 idle loss、真实 completed 历史、重复事件、旧 port/新连接、日志与返回摘要一致性。Link Loss **34/34 PASS**；APP **241/241 PASS**，无失败/跳过/取消；原 207 项测试文件未修改。typecheck/build/diff-check 与新增文件 whitespace/末尾换行 PASS。
+- 本轮生产代码仅修改 CharacterShutdown 的风险读取/条件和对应日志；SerialConsole ownership 修复与 Main 接线保留，未再修改。cancel/Stop/ACK/terminal、5000/1000 ms 预算、transport cleanup、Connect epoch、exit 及正常 accepted motion 等真实 terminal 的语义不变；Coordinator Core、ActionEngine、Firmware 和冻结 Protocol 无 diff。
+- 结论 **CHAR_LINK_LOSS_SOFTWARE_READY_FOR_FINAL_REVIEW**，不是最终批准。当前实体位置 UNKNOWN；24V OFF、APP 关闭沿用现场状态，本轮未运行 Electron、连接 COM 或操作硬件。Active Window Close 完整协议证据仍 NEEDS_REVIEW，断线/异常反馈硬件、correction 其它分支、DOWNLOAD 根因及 wrap/multi-turn 仍 PENDING。停止等待总工程最终审核。
+
+## 历史软件阶段：CHAR_LINK_LOSS ownership 修复（当时 BLOCKED，后续授权及结果见上节）
+
+- 稳定 HEAD 仍为 `f62337e3924e11e64be855bffd777edd59f59363`，本轮不提交。上一轮 229 项软件测试虽然通过，最终代码审核发现串口 `closing=true` 时 `isOpen=false` 导致重复 error 提前释放 ownership，审核 FAIL；不能沿用上一轮 READY 作为批准。
+- 先将 FakePort 改为实际 SerialPort 的关键生命周期行为：closing 时 getter 为 false，关闭失败调用 callback 且不发 close。首批 8 项回归在修复前出现 4 FAIL、3 因未结算等待而取消、1 PASS，直接复现第二次 error 丢失 portPath、Shutdown 错误跳过清理及 callback 成功但无 close 事件的悬挂。
+- 最小修复仅在 SerialConsole 内增加 per-port resource 状态（unopened/open/closing/close_failed/closed）。连接不可用与资源已释放分离：error 同步撤销通信和可信度，已打开/正在关闭/关闭失败的 port 仍保留 ownership 与 portPath。成功 close callback 或 closing 已清除的真实 close 事件才确认已打开资源释放；isOpen=false 不能单独确认。重复 error 不重试失败关闭、不重复调用 close。
+- error、Disconnect、Shutdown 共享同一 per-port close Promise。失败拒绝并保留资源，显式 Disconnect 可重试；缺少 callback/event 时继续跟踪等待，由既有 1000 ms Shutdown disconnect 预算报告 timeout/blocked/physicalStopUnconfirmed=true，不伪造清理完成。已结束 fallback 不被迟到成功或失败改写；临时 close/error 监听器在结算时移除，旧对象事件不影响新连接。
+- 首批 11 项生命周期修复回归和原 22 项断连回归均通过。继续核对物理风险报告时新增第 12 项回归失败：accepted motion 因断线已结算 unknown，cleanup 开始时 motionPending=false/phase=terminal；随后真实关闭成功，冻结 Shutdown 的 hadMotion=false 导致 physicalStopUnconfirmed=false。不是资源提前释放，但仍不能满足本轮风险报告要求。当前 Link Loss **33 PASS / 1 FAIL**，APP **240 PASS / 1 FAIL**（总 241，原 207 项文件未修改）；typecheck/build/diff-check PASS。保留失败测试，不标记 READY。
+- **停止条件已触发**：最小修复需在冻结 CharacterShutdown 的摘要判断中读取已有 DeviceState.motion.result 的此前 unknown 风险，并纳入 physicalStopUnconfirmed 与日志，不改变 cancel/Stop/预算/exit/ownership；不需要新协议或 transport 状态接口。按本轮总工程指令未修改冻结 Shutdown，等待授权，结论 **CHAR_LINK_LOSS_OWNERSHIP_FIX_BLOCKED**。
+- 物理边界不变：串口关闭成功只证明 transport 资源清理，不能确认固件接受的运动停止；SerialConsole 的 motion unknown 及位置 UNKNOWN 不被清理、重连或 Ping 改写。当前失败回归明确证明 Shutdown report 尚有上述缺口，不能当作物理确认。Main 原接线保留；Coordinator Core、ActionEngine、Shutdown、Connect epoch 规则、5000/1000 ms 预算、Firmware 与冻结 Protocol 未改。现场仍沿用 24V OFF、APP 关闭、实体 UNKNOWN；本轮未连接硬件或执行运动，下一步仅等待总工程决定。
+
+## 历史软件交付：CHAR_LINK_LOSS_SOFTWARE_GATE_1（最终审核 FAIL，已进入上述修复）
+
+- 基线为 `f62337e3924e11e64be855bffd777edd59f59363`（Shutdown Observability checkpoint）；当时交付结论 CHAR_LINK_LOSS_SOFTWARE_READY_FOR_REVIEW，随后总工程审核因 ownership blocker 判 FAIL，修复与最新结果见上节。
+- 故障注入发现并最小修复两处 APP 缺口：idle/reaction hold 中意外断线未失效 position trust；Main 未同步取消 hold，重连可能让旧 timer 继续序列。SerialConsole 在实际 close/error 时先失效连接与可信度，再结算未决请求；失效 port 的迟到数据不再进入协议分发。Main 复用现有 Coordinator.cancel('transport_lost')，取消 future steps，未改 Coordinator Core/ActionEngine。
+- 未收到真实 terminal 的 motion 结算为 `unknown / disconnected`，不伪造 stopped/completed 或 position_valid；reaction hold 取消为 `canceled`，保留此前真实 completed/true terminal，但当前 DeviceState 位置 UNKNOWN。已完整结算的历史 Demo completed 不被改写，当前位置仍失效。重连/Ping 只恢复连接及协议能力，不恢复位置可信度；不自动回中/重试。
+- 新增 22 项确定性测试执行 production Main 接线 → IPC → Coordinator → ActionEngine → SerialConsole，并验证 Renderer controls/快照语义；仅替换 Electron 宿主、serial port 和时钟。覆盖 ACK 前/后断线、hold、回中、terminal/close 竞态、旧/新 port、重连、重复 loss、独立 Stop ACK、pending Stop/Ping 与正常 motion 无完成计时器。APP **229/229 PASS**，原 207 项测试未修改；typecheck、build、diff-check PASS。
+- **软件与物理边界**：transport loss 仅证明链路失效。已被固件接收的 motion 仍可能继续；日志明确 `physical motor stop unconfirmed (accepted motion may continue)`。本轮未连接 ESP32、未启动 Electron、未操作电机，不是断线硬件 PASS。5000/1000 ms shutdown 预算、Connect epoch、ACK/terminal 归属、Firmware 与冻结 Protocol 不变。
+- 现场状态沿用此前确认：24V OFF、APP 关闭、实体位置 UNKNOWN。Active Window Close 完整协议证据仍 NEEDS_REVIEW；断线/异常反馈硬件、其它 correction 分支、DOWNLOAD 根因及 AS5600 wrap/multi-turn 仍 PENDING。
+
 ## 当前验收状态：Orchestration V1 与 Character Action E2E
 
-- 当前稳定 HEAD：`b16be731f36bb89ab1769095b8e2e32066939b08`。Shutdown observability 生产审计未发现新增 P1；本轮只修正三份项目文档，不改变既有未提交实现与测试。
-- **Software PASS**：Orchestration Core、IPC/Renderer、Graceful Shutdown 与 pending Connect 修复已通过各自软件审计；APP 207/207、typecheck、build、diff-check PASS（本次仅文档修改，未重跑 APP 回归）。No-COM Electron GUI PASS；不代表硬件安全 PASS。
+- 硬件验收与文档修正当时基线：`b16be731f36bb89ab1769095b8e2e32066939b08`；Shutdown observability 已 checkpoint 于 `f62337e3924e11e64be855bffd777edd59f59363`。下列硬件验收范围不因本轮软件故障注入而扩大。
+- **Software PASS（已验收范围）**：Orchestration Core、IPC/Renderer、Graceful Shutdown 与 pending Connect 修复已通过各自软件审计；Shutdown Observability checkpoint 的 APP 207/207、typecheck、build、diff-check PASS。Link Loss 软件阶段已获总工程审核通过，专项 34/34、APP 241/241 PASS。No-COM Electron GUI PASS；软件结果不代表硬件安全 PASS。
 - **Hardware PASS — CHAR_E2E_1B_GATE_B**：APP × ESP32 完整 Look Demo 真机验证通过：本 boot 初始化 0° → +45° → reaction → 回中 0°。三笔 yaw 均收到匹配 terminal `completed / position_valid=true`。用户确认方向、动作平顺和视觉表现正常。
 - **Hardware PASS — 正反向正常 correction/reverify**：+45° 初始误差 +0.879°，执行 +8 pulses，reverify 误差 +0.088°，`completed/true`；回中 0° 初始误差 −0.879°，执行 −8 pulses，reverify 误差 0°，`completed/true`。这证明本次两个正常纠偏分支；不代表超限、失败及所有 correction 分支均已验证。
 - **Hardware + Software PASS — Active Stop 核心**：运动中手动 Stop 后，Stop ACK 与原 motion terminal 分离；原 motion 为 `stopped / position_valid=false`。用户确认实体停止、未发 Demo 后续回中 yaw；APP 位置 UNKNOWN 并禁用绝对 yaw。Coordinator/UI 状态只读审计通过。用户当时未观察 Demo 最终状态文字，不能声称亲眼看到该文字。
 - **Hardware PASS — UNKNOWN 位置恢复（历史验收，不表示当前位置可信）**：完全断电后，用户将机构调整至认可的机械正前方；USB 冷启动后 Observer 建立新启动参考，首次 Look Center 得到 `completed / position_valid=true`，feedback reference 成功建立、verify error=0。用户确认无异常旋转或振动。此流程不是机械绝对零点校准。
 - **Partial / NEEDS_REVIEW — CHAR_E2E_1D_ACTIVE_WINDOW_CLOSE**：用户确认窗口关闭时实体仍运动，关闭后及时停止、未观察到回中，Electron 正常退出并安全关闭 24V。但当次没有原始 Stop TX/ACK 完整证据、原 motion `stopped/false` terminal 或 Coordinator 最终快照。后续日志增强只服务未来验收，不能追认历史消息；窗口关闭完整真机协议证据仍待补。
 - **当前物理位置 UNKNOWN**：上述位置恢复 PASS 之后，Active Window Close 测试又使实体在运动中途停止。因此当前位置重新视为 UNKNOWN。当前 24V OFF、APP 关闭；重新建立固件 reference 并由用户确认安全恢复前，不发送绝对 yaw。
-- **PENDING**：Active Window Close 完整协议证据；correction 超限/失败等其它分支；断线及异常反馈场景；偶发 DOWNLOAD 启动模式根因；AS5600 wrap/multi-turn。不要将软件清理完成或 Electron 退出写成物理停止确认。
+- **PENDING**：Active Window Close 完整协议证据；correction 超限/失败等其它分支；除上述空闲 USB 拔除组合事件外的其它断线及异常反馈场景；偶发 DOWNLOAD 启动模式根因；AS5600 wrap/multi-turn。不要将软件清理完成或 Electron 退出写成物理停止确认。
 - Shutdown 可观测性增强复用 Main logger 与已有 SerialConsole 协议日志，记录实际 trigger、motion identity、独立 StopResult、匹配 terminal、Coordinator 终态与预算结果。Stop ACK 不替代原 terminal；fallback 记录 `unconfirmed`。`confirmed` 的日志范围仅为协议与 transport，不是独立物理停止测量。
 
 ## 历史工作区：Character Action Orchestration V1 最终软件 checkpoint

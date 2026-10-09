@@ -15,6 +15,10 @@ function sendToRenderer(channel: string, value: unknown): void {
 }
 const consoleDevice = new SerialConsole(
   (state) => {
+    // Transport has already revoked availability. Cancel synchronously so even
+    // a reaction hold/queued callback cannot resume after a later reconnect.
+    // Existing cancellation owns settlement; a lost port cannot transmit Stop.
+    if (state.connection === 'disconnected') void characterCoordinator.cancel('transport_lost')
     sendToRenderer(deviceIPC.state, state)
   },
   (log) => {

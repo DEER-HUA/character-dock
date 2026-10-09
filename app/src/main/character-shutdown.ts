@@ -117,14 +117,20 @@ export class CharacterShutdown {
     const before = this.coordinator.getSnapshot()
     const motion = this.device.getState().motion
     const hadMotion = before.motionPending || (motion !== null && motion.phase !== 'terminal')
+    // Transport loss may have already settled a submitted motion as unknown.
+    // Cleanup of its port cannot supply the missing firmware terminal. This is
+    // risk evidence only: do not change cancellation, Stop or waiting policy.
+    const priorMotionUnknown = motion?.phase === 'terminal' && motion.result?.outcome === 'unknown'
+    const motionNeedsConfirmation = hadMotion || priorMotionUnknown
     const stopRequired = hadMotion || before.stopPending
     this.log('Character cleanup: new actions frozen')
     this.evidence('start', { trigger, active_motion: hadMotion, run_id: before.runId,
-      seq: hadMotion && motion ? motion.seq : 'not_exposed',
-      motion_id: hadMotion && motion ? motion.motionId : 'not_exposed',
+      prior_motion_unknown: priorMotionUnknown,
+      seq: motionNeedsConfirmation && motion ? motion.seq : 'not_exposed',
+      motion_id: motionNeedsConfirmation && motion ? motion.motionId : 'not_exposed',
       stop_terminal_budget_ms: PROVISIONAL_STOP_TERMINAL_WAIT_MS,
       disconnect_budget_ms: PROVISIONAL_DISCONNECT_WAIT_MS, budgets: 'provisional',
-      original_terminal: hadMotion ? 'not_confirmed' : 'not_required' })
+      original_terminal: motionNeedsConfirmation ? 'not_confirmed' : 'not_required' })
     const cancellation = await this.withinBudget(
       () => {
         const canceled = this.coordinator.cancel(this.exitRequested ? 'shutdown' : 'disconnect')
@@ -138,14 +144,14 @@ export class CharacterShutdown {
           stop: !stopRequired ? 'no_stop_required' : submitted.stopPending ? 'requested' : submitted.stopResult?.outcome ?? 'not_exposed',
           stop_seq: stopRequired ? submitted.stopResult?.seq ?? 'not_exposed' : 'not_exposed',
           // stopPending is cancellation intent, not proof of wire transmission.
-          stop_tx: 'see_protocol_log', physical_stop: hadMotion ? 'unconfirmed' : 'not_applicable' })
+          stop_tx: 'see_protocol_log', physical_stop: motionNeedsConfirmation ? 'unconfirmed' : 'not_applicable' })
         return connection ? Promise.all([canceled, connection.then(() => {}, () => {})]).then(([result]) => result) : canceled
       },
       PROVISIONAL_STOP_TERMINAL_WAIT_MS, 'Stop / original motion terminal',
     )
     const outcome = cancellation.status === 'settled' ? cancellation.value?.motionResult?.outcome : undefined
-    const motionUnconfirmed = hadMotion && (cancellation.status !== 'settled' ||
-      (outcome !== 'completed' && outcome !== 'stopped' && outcome !== 'rejected'))
+    const motionUnconfirmed = priorMotionUnknown || (hadMotion && (cancellation.status !== 'settled' ||
+      (outcome !== 'completed' && outcome !== 'stopped' && outcome !== 'rejected')))
     // Capture evidence BEFORE disconnect can settle an unresolved motion as
     // unknown. Timeout reports never get upgraded by late Promise callbacks.
     const observed = this.coordinator.getSnapshot()
@@ -158,14 +164,14 @@ export class CharacterShutdown {
       ? terminal : null
     const stop = cancellation.status === 'settled' ? cancellation.value?.stopResult : observed.stopResult
     this.evidence('stop', this.stopEvidence(stopRequired ? stop : null, stopRequired))
-    this.evidence('original_motion', { seq: hadMotion && motion ? motion.seq : 'not_exposed',
-      motion_id: hadMotion && motion ? motion.motionId : 'not_exposed',
-      terminal: matchedTerminal ? 'confirmed' : hadMotion ? 'not_confirmed' : 'not_required',
+    this.evidence('original_motion', { seq: motionNeedsConfirmation && motion ? motion.seq : 'not_exposed',
+      motion_id: motionNeedsConfirmation && motion ? motion.motionId : 'not_exposed',
+      terminal: matchedTerminal ? 'confirmed' : motionNeedsConfirmation ? 'not_confirmed' : 'not_required',
       outcome: matchedTerminal?.outcome ?? 'not_exposed',
       position_valid: matchedTerminal && 'positionValid' in matchedTerminal ? matchedTerminal.positionValid : 'not_exposed',
       failure_code: matchedTerminal && 'failureCode' in matchedTerminal ? matchedTerminal.failureCode : 'not_exposed',
-      action_result: hadMotion ? terminal?.outcome ?? 'not_exposed' : 'not_required', motion_wait: cancellation.status,
-      physical_stop: matchedTerminal ? 'not_independently_measured' : hadMotion ? 'unconfirmed' : 'not_applicable' })
+      action_result: priorMotionUnknown ? 'unknown' : hadMotion ? terminal?.outcome ?? 'not_exposed' : 'not_required', motion_wait: cancellation.status,
+      physical_stop: matchedTerminal ? 'not_independently_measured' : motionNeedsConfirmation ? 'unconfirmed' : 'not_applicable' })
     const disconnect = await this.withinBudget(() => {
       const current = this.device.getState()
       if (current.connection === 'disconnected' && current.portPath === null) return Promise.resolve()
@@ -182,13 +188,14 @@ export class CharacterShutdown {
     if (blocked) this.log('Character cleanup incomplete: Main remains blocked; no automatic retry')
     this.evidence('finish', { trigger, completion: cancellation.status === 'timeout' || disconnect.status === 'timeout'
       ? 'timeout' : cancellation.status === 'settled' && disconnect.status === 'settled' &&
-        !blocked && (!hadMotion || matchedTerminal) ? 'confirmed' : 'provisional',
+        !blocked && !priorMotionUnknown && (!hadMotion || matchedTerminal) ? 'confirmed' : 'provisional',
       confirmation_scope: 'protocol_and_transport_only',
       bounded_fallback: cancellation.status !== 'settled' || disconnect.status !== 'settled',
       motion_wait: cancellation.status, disconnect: disconnect.status === 'settled' ? 'done' : disconnect.status,
       coordinator_status: owner.status, coordinator_outcome: owner.terminal?.outcome ?? 'not_exposed',
       run_id: owner.runId, revision: owner.revision, cancel_requested: owner.cancelRequested,
-      original_terminal: matchedTerminal ? 'confirmed' : hadMotion ? 'not_confirmed' : 'not_required',
+      original_terminal: matchedTerminal ? 'confirmed' : motionNeedsConfirmation ? 'not_confirmed' : 'not_required',
+      prior_motion_unknown: priorMotionUnknown,
       physical_stop_unconfirmed: physicalStopUnconfirmed, blocked,
       physical_stop: physicalStopUnconfirmed || (hadMotion && !matchedTerminal) ? 'unconfirmed' :
         hadMotion ? 'not_independently_measured' : 'not_applicable' })

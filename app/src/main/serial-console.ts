@@ -3,7 +3,8 @@ import type { DeviceLog, DeviceState, MotionResult, PingResult, SerialPortInfo, 
 import { NdjsonReceiver } from './ndjson-receiver.ts'
 
 const MAX_SEQ = 2147483647
-type ConsolePort = Pick<SerialPort, 'path' | 'isOpen' | 'closing' | 'on' | 'open' | 'close' | 'write'>
+type ConsolePort = Pick<SerialPort, 'path' | 'isOpen' | 'closing' | 'on' | 'removeListener' | 'open' | 'close' | 'write'>
+type PortResource = 'unopened' | 'open' | 'closing' | 'close_failed' | 'closed'
 
 // Test seam for the transport only. Framing, correlation and lifecycle stay in production.
 interface ConsoleOptions {
@@ -34,6 +35,9 @@ export class SerialConsole {
   private connectionEpoch = 0
   private pendingConnectEpoch: number | null = null
   private closingPorts = new WeakMap<ConsolePort, Promise<void>>()
+  // isOpen is a communication getter: SerialPort returns false during closing.
+  // Only a successful close callback/event confirms release of an opened resource.
+  private portResources = new WeakMap<ConsolePort, PortResource>()
   private receiver = new NdjsonReceiver()
   private nextSeq = 1
   private pending: PendingRequest | null = null
@@ -86,27 +90,40 @@ export class SerialConsole {
       if (!ownsConnect()) throw canceled()
       const isConnected = (): boolean => ownsConnect() && this.port === port && this.state.connection === 'connected'
       this.port = port
+      this.portResources.set(port, 'unopened')
       this.receiver.reset()
       this.update({ connection: 'connecting', portPath: path, pong: null, protocolVersion: null, error: null })
       port.on('data', (chunk: Buffer) => {
-        if (this.port !== port) return
-        this.receiver.push(chunk, (line) => this.receiveLine(line), () => this.log('console', '接收行超过 16 KiB，已丢弃至下一换行符'))
+        if (this.port !== port || this.state.connection === 'disconnected') return
+        this.receiver.push(chunk, (line) => {
+          // Loss may occur synchronously while dispatching an earlier line.
+          if (this.port === port && this.state.connection !== 'disconnected') this.receiveLine(line)
+        }, () => this.log('console', '接收行超过 16 KiB，已丢弃至下一换行符'))
       })
       port.on('error', (error: Error) => this.portFailed(port, error.message))
       port.on('close', () => {
+        // @serialport/stream clears closing BEFORE its real close event. A
+        // duplicate/stale notification while binding close is pending is no proof.
+        if (port.closing) return
+        this.portResources.set(port, 'closed')
         if (this.port !== port) return
+        const lostConnection = this.state.connection === 'connected'
         const error = this.state.connection === 'disconnected' ? this.state.error : '串口已关闭或设备已移除'
         this.port = null
+        // Revoke availability/trust before notifying Main or settling requests.
+        // An intentional disconnect already published disconnected beforehand.
+        this.update({ connection: 'disconnected', portPath: null, pong: null, protocolVersion: null,
+          positionUncertain: this.state.positionUncertain || lostConnection, error })
         this.cancelPending(error ?? '串口已断开')
         this.receiver.reset()
-        this.update({ connection: 'disconnected', portPath: null, pong: null, protocolVersion: null, error })
+        if (lostConnection) this.log('console', 'Transport lost; position unknown; physical motor stop unconfirmed (accepted motion may continue)')
         this.log('console', error ?? `已断开 ${port.path}`)
       })
       await new Promise<void>((resolve, reject) => {
         const abandon = (): void => {
           // A submitted OS open can finish late. Close its own object, never a
           // newer port; keep this Promise pending if resource cleanup hangs.
-          if (port.isOpen || port.closing) {
+          if (this.needsClose(port)) {
             void this.closePort(port).then(() => reject(canceled()), reject)
           } else {
             if (this.port === port) {
@@ -119,6 +136,7 @@ export class SerialConsole {
         // A connecting-state listener may synchronously invalidate before open.
         if (!ownsConnect() || this.port !== port || this.state.connection !== 'connecting') { abandon(); return }
         port.open((error) => {
+          if (!error) this.portResources.set(port, 'open')
           if (!ownsConnect() || this.port !== port || this.state.connection !== 'connecting') { abandon(); return }
           if (error) { this.portFailed(port, error.message); reject(error); return }
           this.update({ connection: 'connected', error: null })
@@ -129,7 +147,7 @@ export class SerialConsole {
         })
       })
       if (!isConnected()) {
-        if (port.isOpen || port.closing) await this.closePort(port)
+        if (this.needsClose(port)) await this.closePort(port)
         throw canceled()
       }
     } finally {
@@ -150,9 +168,9 @@ export class SerialConsole {
     this.receiver.reset()
     this.update({ connection: 'disconnected', portPath: port?.path ?? null, pong: null, protocolVersion: null, error: null })
     if (!port) return
-    if (port.isOpen || port.closing) {
+    if (this.needsClose(port)) {
       await this.closePort(port)
-    } else if (!port.isOpen) {
+    } else {
       this.port = null
       this.update({ portPath: null })
       this.log('console', `已断开 ${port.path}`)
@@ -166,14 +184,25 @@ export class SerialConsole {
     let reject!: (error: Error) => void
     const closing = new Promise<void>((yes, no) => { resolve = yes; reject = no })
     this.closingPorts.set(port, closing)
+    this.portResources.set(port, 'closing')
+    const onClose = (): void => { if (!port.closing) finish() }
+    const onError = (error: Error): void => {
+      // An externally initiated close has no callback here. Its failure emits
+      // error after clearing closing; errors during the pending close don't finish it.
+      if (!port.closing) finish(error)
+    }
     const finish = (error?: Error | null): void => {
       if (this.closingPorts.get(port) !== closing) return
       this.closingPorts.delete(port)
+      port.removeListener('close', onClose)
+      port.removeListener('error', onError)
       if (error) {
+        this.portResources.set(port, 'close_failed')
         if (this.port === port) this.update({ error: `关闭串口失败：${error.message}` })
         this.log('console', `physical stop unconfirmed: 关闭串口 ${port.path} 失败：${error.message}`)
         reject(error)
       } else {
+        this.portResources.set(port, 'closed')
         if (this.port === port) {
           this.port = null
           this.update({ connection: 'disconnected', portPath: null, pong: null, protocolVersion: null })
@@ -182,11 +211,17 @@ export class SerialConsole {
       }
     }
     // An already-closing port (e.g. error cleanup) must not receive another close.
-    if (port.closing) port.on('close', () => finish())
-    else {
+    port.on('close', onClose)
+    port.on('error', onError)
+    if (!port.closing) {
       try { port.close(finish) } catch (error) { finish(error instanceof Error ? error : new Error(String(error))) }
     }
     return closing
+  }
+
+  private needsClose(port: ConsolePort): boolean {
+    const resource = this.portResources.get(port)
+    return port.isOpen || port.closing || resource === 'open' || resource === 'closing' || resource === 'close_failed'
   }
 
   ping(): Promise<PingResult> {
@@ -376,14 +411,20 @@ export class SerialConsole {
 
   private portFailed(port: ConsolePort, reason: string): void {
     if (this.port !== port) return
+    const lostConnection = this.state.connection === 'connected'
+    const ownsResource = this.needsClose(port)
+    this.update({ connection: 'disconnected', portPath: ownsResource ? port.path : null, pong: null, protocolVersion: null,
+      positionUncertain: this.state.positionUncertain || lostConnection, error: reason })
     this.cancelPending(reason)
     this.receiver.reset()
-    this.update({ connection: 'disconnected', portPath: port.isOpen ? port.path : null, pong: null, protocolVersion: null, error: reason })
+    if (lostConnection) this.log('console', 'Transport lost; position unknown; physical motor stop unconfirmed (accepted motion may continue)')
     this.log('console', reason)
-    if (!port.isOpen) this.port = null
-    else if (!port.closing) port.close((error) => {
-      if (error && this.port === port) this.update({ error: `关闭串口失败：${error.message}` })
-    })
+    if (!ownsResource) this.port = null
+    else if (!this.closingPorts.has(port) && this.portResources.get(port) !== 'close_failed') {
+      // Same cleanup ownership as explicit Disconnect/Shutdown. Consume failure
+      // here; keep the resource/path until a confirmed close or an explicit retry.
+      void this.closePort(port).catch(() => {})
+    }
   }
 
   private get requestTimeoutMs(): number { return this.options.requestTimeoutMs ?? 3000 }

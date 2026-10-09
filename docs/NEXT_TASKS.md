@@ -2,16 +2,45 @@
 
 更新时间：2026-10-09
 
+## 当前 checkpoint 与下一步：Link Loss 软件 PASS，空闲 USB 拔除有限 PASS
+
+- 父基线为 `f62337e3924e11e64be855bffd777edd59f59363`；本次七文件 checkpoint 已获授权，仅更新三份文档并执行软件回归、显式暂存、commit/push。生产实现及 34 项专项测试保持冻结指纹；软件阶段已获总工程审核通过，专项 34/34、APP 241/241、typecheck/build/diff-check PASS，原 207 项测试不变。实际新 HEAD 以 Git 与交付报告为准。
+- **DONE — CHAR_LINK_LOSS_A_IDLE_USB_DISCONNECT_PASS**：总工程交接确认 24V OFF、底座始终静止；COM7 Connect，seq=1 Ping/Pong 匹配 character_dock / protocol_version=0.2，Observer MD=1 ML=0 MH=0 continuity=1；只拔 USB 一次，APP 立即 Transport lost、位置 UNKNOWN、绝对 yaw 禁用，无自动 motion 观察。
+- 正常关闭 Electron，freeze/finish 各一次；active_motion=false、stop=no_stop_required、original_terminal=not_required、disconnect=done、completion=confirmed、confirmation_scope=protocol_and_transport_only；终端回到 PowerShell 提示符。USB 未重新插入，APP 已关闭，24V 保持 OFF。
+- 仅验收 **无运动、24V OFF 下的 USB 通信中断并预计同时使控制器失去供电的组合事件**，没有独立测量掉电行为。不是纯通信断线、持续供电下断线、运动中断线、物理停止机制或位置恢复 PASS。后续不自动重试、不重连、不执行 motion。
+- **下一步仅等待总工程审核 checkpoint**。当前位置 UNKNOWN；绝对 yaw 前必须另行授权恢复。Active Window Close 完整协议证据仍 NEEDS_REVIEW；其它 Link Loss/异常反馈、correction 边界/失败、DOWNLOAD 根因和 wrap/multi-turn 均 PENDING。
+
+## 历史软件交付：Link Loss 最后风险摘要修复（当时等待最终审核，现已通过）
+
+- 总工程已批准 CharacterShutdown 一次最小冻结例外：读取现有 terminal/unknown motion 的风险，纳入 physicalStopUnconfirmed 与对应摘要；未调整 Stop、cancel、预算、transport cleanup、ownership、Connect epoch 或 app.exit。稳定 HEAD 仍为 `f62337e3924e11e64be855bffd777edd59f59363`，未暂存/commit/push。
+- 原失败回归已 PASS。通过加强现有 production 路径测试覆盖八类风险场景，未增加重复测试；Link Loss 34/34、APP 241/241、typecheck/build/diff-check、新增文件 whitespace/末尾换行 PASS；原 207 项测试文件不变，ownership 保护保留。
+- 当前结论 **CHAR_LINK_LOSS_SOFTWARE_READY_FOR_FINAL_REVIEW**。下一步仅等待总工程最终代码审核，不能自行提交或开展硬件实验。成功关闭串口仍不是物理停止证据；此前 motion unknown 不因清理而消失，日志与返回结果均保留 unconfirmed。没有 motion 的普通断线、历史 completed 不被当作 unknown motion。
+- 当前实体 UNKNOWN，24V OFF、APP 关闭。未来绝对 yaw 须另行授权位置恢复；真机断线/异常反馈、Active Window Close 完整协议证据、correction 其它边界/失败、DOWNLOAD 根因及 AS5600 wrap/multi-turn 仍待验收。
+
+## 历史软件交付：Link Loss ownership 修复（当时 BLOCKED，后续授权及结果见上节）
+
+- 基线 HEAD `f62337e3924e11e64be855bffd777edd59f59363` 保持不变。上一轮最终审核 FAIL：重复 error 利用 closing 时 isOpen=false 提前释放 port ownership。已先以真实 getter/失败 callback 行为复现，再在 SerialConsole 内最小修复资源状态与共享 close Promise。
+- 原 207 项测试不变；新增 12 项中 11 项通过，覆盖同步中间状态、未释放时拒绝 Connect、Shutdown 1000 ms 有界未知清理、关闭失败无 close 事件、重复事件、缺失事件但 callback 成功、迟到失败消费和旧/新 port 隔离。第 12 项证明冻结 Shutdown 在 accepted motion 已因断线结算 unknown、随后真实 close 成功时会报告 physicalStopUnconfirmed=false。Link Loss 33 PASS / 1 FAIL、APP 240 PASS / 1 FAIL（241 项）；typecheck/build/diff-check PASS，未 commit/push。结论 **CHAR_LINK_LOSS_OWNERSHIP_FIX_BLOCKED**，不标记 READY。
+- 下一步仅等待总工程授权最小冻结摘要调整：使用已有 DeviceState.motion.result 的此前 unknown 风险，纳入 physicalStopUnconfirmed/日志；不改 Stop/cancel/预算/ownership/退出行为，无需新增 wire 字段。已停止该部分实施，未改 Shutdown。未完成 OS close 保留可追踪资源；Shutdown fallback 后 guard 不因迟到 callback 自动解除。真实断线/异常反馈 Gate 仍 TODO，不得自行开展。
+- 当前实体 UNKNOWN、24V OFF、APP 关闭。绝对 yaw 前仍需独立授权恢复，重连/Ping 不恢复 position trust；不改变 Frozen Shutdown、Coordinator、ActionEngine、Protocol 或 Firmware。
+
+## 历史软件交付：Link Loss Software Gate 1（随后最终审核 FAIL）
+
+- 基线 `f62337e3924e11e64be855bffd777edd59f59363`；本轮 APP 最小修复意外断线时的 position trust 失效和 Main 同步取消 hold。新增 22 项 production 路径故障注入，APP 229/229 PASS，原 207 项不变。结论 **CHAR_LINK_LOSS_SOFTWARE_READY_FOR_REVIEW**；未 commit/push。
+- 当时计划等待总工程审核；该审核随后因 ownership blocker 判 FAIL，当前修复及复核任务见上节。真实断线测试及异常反馈硬件行为仍 TODO，不能由软件 fake transport 通过自动转为硬件 PASS。没有 terminal 时保持 unknown/unconfirmed，接受过的实体 motion 可能继续。
+- 当前实体 UNKNOWN、24V OFF、APP 关闭。重连或 Ping 不重建 firmware reference，也不恢复 APP position trust；未来绝对 yaw 前需另行授权位置恢复。
+
 ## 当前主线：E2E 剩余证据与边界
 
-- 稳定 HEAD：`b16be731f36bb89ab1769095b8e2e32066939b08`。Character Action 正常 Look Demo（0°→+45°→reaction→0°）、正反向正常 correction/reverify、运动中手动 Stop 核心行为、UNKNOWN 位置恢复均已按本页与 [PROJECT_STATUS.md](PROJECT_STATUS.md) 中记录的范围真机 PASS。
+- 本次 Link Loss checkpoint 的父基线：`f62337e3924e11e64be855bffd777edd59f59363`；新稳定提交以 Git HEAD 和交付报告为准。Character Action 正常 Look Demo（0°→+45°→reaction→0°）、正反向正常 correction/reverify、运动中手动 Stop 核心行为、UNKNOWN 位置恢复均已按本页与 [PROJECT_STATUS.md](PROJECT_STATUS.md) 中记录的范围真机 PASS。
 - `CHAR_E2E_1D_ACTIVE_WINDOW_CLOSE` **NEEDS_REVIEW**：现场运动停止与退出结果符合预期，但缺少当次完整 Stop TX/ACK、原 motion `stopped/false` terminal 和 Coordinator 最终快照。未来可观测性日志不追认历史协议证据。
 - 当前实体位置为 **UNKNOWN**：位置恢复验收发生在后续 active-window-close 中途停止之前，不能作为当前可信位置。24V OFF、APP 关闭；任何绝对 yaw 前必须另行完成恢复流程。
 | 状态 | 后续任务 | 验收边界 |
 | --- | --- | --- |
 | TODO | Active Window Close 协议证据复核 | 经总工程授权后采集实际 Stop、原 motion terminal、Coordinator 终态；若不能复现则保留 NEEDS_REVIEW，不推断物理停止 |
 | TODO | correction 其它边界与故障分支 | 正反向正常 correction/reverify 已硬件 PASS；超限、失败及其它未测分支仍待验证 |
-| TODO | 断线、异常反馈及启动故障调查 | 记录各故障分支实际结果；偶发 DOWNLOAD 根因仍未确定 |
+| DONE（有限范围） | 空闲 USB 拔除组合事件 | CHAR_LINK_LOSS_A_IDLE_USB_DISCONNECT_PASS；仅 24V OFF、无运动，通信中断且预计同时控制器掉电，不代表纯通信或运动中断线 |
+| TODO | 其它断线、异常反馈及启动故障调查 | 持续供电下纯通信断线、运动中断线及其它分支仍待独立授权与证据；偶发 DOWNLOAD 根因仍未确定 |
 | TODO | AS5600 wrap/multi-turn 验证 | 另行定义并授权安全测试；目前 NOT VERIFIED |
 
 以上为本轮当前任务状态；下方更早的 checkpoint 与阶段记录是历史快照。不得因历史记录中的“尚未触发 correction”或“所有 APP×ESP32 E2E 待验收”等旧描述覆盖当前已通过范围。

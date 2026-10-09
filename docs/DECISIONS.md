@@ -4,6 +4,39 @@
 
 本文档记录已经定死的重要决定。后续 Agent 不要随意推翻；如确实需要改变，必须先向用户说明影响并获得明确确认。
 
+## Link Loss 软件 checkpoint 与首次 A 有限硬件验收决策（2026-10-09）
+
+- 总工程确认 Link Loss 软件阶段 PASS，并授权将已有三份生产文件、34 项专项测试及三份状态文档建立七文件 checkpoint。父基线为 `f62337e3924e11e64be855bffd777edd59f59363`；提交前七文件 SHA-256 与冻结记录一致，原 207 项测试不变。本轮不改生产实现或测试，不操作硬件。软件证据为 Link Loss 34/34、APP 241/241、typecheck/build/diff-check PASS。
+- 接受总工程本次交接的 **CHAR_LINK_LOSS_A_IDLE_USB_DISCONNECT_PASS**：24V OFF、底座始终静止；COM7 Connect 成功，seq=1 Ping/Pong 匹配 device=character_dock、protocol_version=0.2；AS5600 MD=1 ML=0 MH=0 continuity=1。只拔 USB 一次后 APP 立即 Transport lost、位置 UNKNOWN、绝对 yaw 禁用，无自动 motion 观察。
+- 用户正常关闭 Electron，Shutdown freeze/finish 各一次；active_motion=false、stop=no_stop_required、original_terminal=not_required、disconnect=done、completion=confirmed、confirmation_scope=protocol_and_transport_only。终端返回 PowerShell 提示符，USB 未重新插入、APP 关闭、24V 持续 OFF。空闲清理结果不伪造 Stop TX/ACK 或 motion terminal，也不是独立物理停止证据。
+- PASS 严格限定为 **24V OFF、无运动，USB 拔除引起通信中断并预计同时使 ESP32 失去供电的组合事件**；没有独立测量控制器掉电，不宣称纯通信断线、控制器持续运行时断线、运动中断线、物理停止机制或机械位置恢复通过。
+- 当前物理位置仍 UNKNOWN，不能因 APP 退出、USB 拔除或历史恢复通过而变成可信 0°。CHAR_E2E_1D_ACTIVE_WINDOW_CLOSE 保持 NEEDS_REVIEW；其它 Link Loss/异常反馈分支、correction 异常/边界、DOWNLOAD 根因、AS5600 wrap/multi-turn 仍 PENDING，后续实验和位置恢复必须另行授权。
+- ownership/close_failed、同步取消、unknown 结算、此前 unknown 的 physicalStopUnconfirmed、Stop ACK/原 terminal 分离与 5000/1000 ms 预算保持既有审核实现；Firmware、冻结 Protocol、Coordinator Core、ActionEngine 不因该 checkpoint 改变。
+
+## 历史 Shutdown 风险摘要冻结例外（2026-10-09，当时等待最终审核，现已通过）
+
+- 总工程仅批准修复 physicalStopUnconfirmed 判定及对应日志，不解除整个 Shutdown 冻结。基线 HEAD 为 `f62337e3924e11e64be855bffd777edd59f59363`；已有 ownership/Main 修复保留，本轮未再修改它们。
+- hadMotion 继续表示清理开始时活动 motion，决定原有 Stop/等待政策。另以现有 DeviceState.motion.phase=terminal、result.outcome=unknown 作为此前未确认运动证据；它独立进入最终风险摘要，不能被 hadMotion=false 或真实 transport close 成功掩盖。未新增接口、状态机、timer 或全局变量。
+- 对此前 unknown 的日志使用真实 motion identity，明确 original_terminal=not_confirmed、action_result=unknown、position_valid=not_exposed、physical_stop=unconfirmed；transport 已清理可报告 done，同时风险 completion=provisional。physicalStopUnconfirmed=true 表示物理停止未确认，不表示电机确定仍在转。无 motion 的普通断线和已完成的真实 terminal 不被无依据地改写为未知运动；positionUncertain 本身不作为该 motion 风险证据。
+- Shutdown 调用流程、Stop 次数/ACK、terminal 归属、5000/1000 ms 预算、transport 清理、Connect epoch、exit 防递归与正常 motion 等真实 terminal 均不变。Frozen Firmware/Protocol、Coordinator Core、ActionEngine 无 diff；ownership 生命周期保护完整保留。
+- 原失败回归修复前 FAIL、修复后 PASS；加强已有测试而未重复添加。Link Loss 34/34、APP 241/241、typecheck/build/diff-check、新增文件 whitespace/末尾换行 PASS，原 207 项文件未修改。结论 CHAR_LINK_LOSS_SOFTWARE_READY_FOR_FINAL_REVIEW，仅待最终审核，不代表硬件通过或批准下一阶段。当前位置 UNKNOWN，硬件未验收范围不变。
+
+## 历史 SerialPort ownership 修复（2026-10-09，当时 BLOCKED，后续授权及结果见上节）
+
+- 实际 @serialport/stream 的 isOpen getter 在 closing=true 时返回 false；该 getter 仅表明通信不可用，不是底层资源释放证据。上一轮 Link Loss 最终审核因此 FAIL。本轮先复现问题，不改冻结模块，仅在 SerialConsole 内跟踪 per-port unopened/open/closing/close_failed/closed。
+- 已打开资源只有成功 close callback 或 closing 已清除的真实 close 事件才释放 ownership。关闭失败保留 port 与 portPath，重复 error 不自动重试；显式 Disconnect 可重试。尚未完成的关闭复用共享 Promise，旧 port 未确认释放时 Connect 拒绝，不因 getter 为 false 绕过清理。Pending Connect epoch 与迟到 open 的既有隔离规则保留。
+- Shutdown 继续读取原接口：disconnected 表示通信失效，非空 portPath 表示仍有资源待清理。清理失败或 1000 ms disconnect 预算到期仍 blocked/physicalStopUnconfirmed=true；5000 ms共同等待预算不变，未新增 motion 完成超时，也未将关闭失败当成 terminal。晚到结果不改写已完成 report，不自动解除 guard。
+- 关闭 Promise 的临时监听器结算后移除；后台 error cleanup 的 rejection 被消费，旧 port callback 按各自关闭尝试去重，不能覆盖新连接状态。缺少全部关闭结算信号时保留等待和资源，软件退出由原 Shutdown 预算限定，不假称 OS close 已完成。
+- 新增 12 项 lifecycle 回归，其中 11 项通过；第 12 项发现已有冻结 Shutdown 的另一风险报告缺口：accepted motion 在 cleanup 前已因 transport loss 结算 unknown，随后真实 close 成功时，hadMotion=false 导致 physicalStopUnconfirmed=false。Link Loss 33 PASS / 1 FAIL、APP 240 PASS / 1 FAIL（241 项），typecheck/build/diff-check PASS；原 207 项文件不变。结论 CHAR_LINK_LOSS_OWNERSHIP_FIX_BLOCKED，不标记 READY。
+- 按总工程冻结规则停止这部分实施，Shutdown 文件未改。最小建议仅调整其风险摘要计算：消费已有 DeviceState.motion.result 的先前 unknown，保持风险未确认及对应日志；不改变等待/预算/cancel/Stop/退出/ownership，无需新增共享或协议接口。等待授权后才能实施并关闭失败回归。关闭串口不等于电机已停止；位置 UNKNOWN 与硬件 PENDING 范围不变。
+
+## APP Transport Loss 软件处理边界（2026-10-09）
+
+- 基于 `f62337e3924e11e64be855bffd777edd59f59363`，仅针对实际 serial close/error 同步撤销连接可用性并失效 position trust，包括 idle/reaction hold。Main 通过既有 Coordinator.cancel('transport_lost') 作废 future steps；不新增第二个 Coordinator、重试队列或动作映射。失效/旧 port 数据不再发布协议状态。
+- 未取得 firmware terminal 的 motion 使用已有 unknown/disconnected 结果，不伪造 stopped/completed/position_valid。真实 terminal 先到仍保留其历史内容；尚未结束的 Demo 被取消，不继续回中。已完整结束的历史 Demo 可以仍为 completed，当前 DeviceState position trust 独立为 UNKNOWN。
+- Connect/Ping 不恢复可信位置。正常 accepted motion 继续无限等待真实 terminal，未增加 completion timeout。Stop ACK 仍独立；Shutdown provisional 5000/1000 ms、Connect epoch、Core ownership、Firmware/Protocol 均不变。
+- Fake transport 测试只证明 APP 软件行为，无法证明物理停止；固件已接收的运动可能在链路丢失后继续。本轮不实现固件断线停止策略、不声明硬件安全保证。后续真机断线与异常反馈 Gate 必须单独授权；当前位置 UNKNOWN，历史 active-window-close 协议证据仍 NEEDS_REVIEW。
+
 ## Shutdown Observability 边界（2026-10-09）
 
 - 基于稳定 HEAD `b16be731f36bb89ab1769095b8e2e32066939b08`，复用现有 Main logger 与已有 SerialConsole log callback，清理期间输出原始协议 TX/RX及结构化清理摘要；不新增串口订阅，不重构事务，不新增 await、锁或动作，不调整 callback 结算顺序。
