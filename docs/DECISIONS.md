@@ -4,6 +4,13 @@
 
 本文档记录已经定死的重要决定。后续 Agent 不要随意推翻；如确实需要改变，必须先向用户说明影响并获得明确确认。
 
+## 角色方向规范与 Renderer 对齐（2026-10-09）
+
+- 用户正式确认：桌宠安装在电机上方，机械正前方为桌宠正面对用户。Character Dock 左右方向采用角色自身视角；面对用户时，角色左 = 用户看到的右，角色右 = 用户看到的左。
+- Look Left 固定 target +45° / 18°/s；历史正 yaw 用户视角右转符合此产品定义。Look Center 返回本次可信 session 参考 0°。不修改 Firmware DIR、yaw 符号、APP 目标角度或速度。
+- Renderer `looking-left` 状态名与 Look Left 动作名保持，视觉箭头朝屏幕右侧、符号右移 16px，匹配用户正面观察到的实体方向；`looking-center` 原有符号与 translateX(0) 保持。该规范只定义产品坐标，不表示机械绝对零点校准或帧级同步。
+- 本轮只调整 Renderer 表达和对应测试；动态方向由实际 App 渲染及生产 CSS 的确定性测试证明，离线 Electron 仅观察方向说明、禁用按钮与空闲布局，没有人工验证动态 left/center 状态。
+
 ## Link Loss 软件 checkpoint 与首次 A 有限硬件验收决策（2026-10-09）
 
 - 总工程确认 Link Loss 软件阶段 PASS，并授权将已有三份生产文件、34 项专项测试及三份状态文档建立七文件 checkpoint。父基线为 `f62337e3924e11e64be855bffd777edd59f59363`；提交前七文件 SHA-256 与冻结记录一致，原 207 项测试不变。本轮不改生产实现或测试，不操作硬件。软件证据为 Link Loss 34/34、APP 241/241、typecheck/build/diff-check PASS。

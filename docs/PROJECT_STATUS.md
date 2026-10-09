@@ -2,6 +2,14 @@
 
 更新时间：2026-10-09
 
+## 当前交付：CHAR_DIRECTION_VISUAL_ALIGNMENT_V1（等待总工程审核）
+
+- 基线 `2b9454498f40ef52a87b13753dc025f3134ecc8a` 为已提交推送的位置恢复 UX checkpoint；总工程已确认 CHAR_POSITION_RECOVERY_UX_PRODUCT_PASS，其真实 Stop/Link Loss 最终 UI 仍待后续正常联调人工验收。
+- 用户已冻结角色自身视角：面对用户时角色左 = 用户右，Look Left +45° 和历史正 yaw 用户视角右转一致。Renderer looking-left 箭头改为向右、translateX(+16px)，状态名及 looking-center 原有符号/translateX(0) 保持；添加普通中文方向说明。没有改变动作、速度、时序或权限。
+- 新增 7 项测试执行真实 App TSX 渲染、检查生产 CSS 及 ActionEngine 映射，覆盖 +45°/0°、状态名、右箭头/右移、回中位置、reaction/terminal、UNKNOWN 锁定和无 render-time IPC。原 250 项测试未修改；APP 257/257、typecheck/build/diff-check PASS。
+- 离线 Electron 无 COM、USB 拔出、24V OFF：实际观察到中文方向说明、禁用按钮、空闲预览，未见溢出/异常布局，正常关闭。截图位于 `C:/Users/deerhua/.codex/attachments/char-direction-visual-alignment-v1/`。没有现有离线动态预览入口；looking-left 动态箭头/位移及 looking-center 动态回中未人工验收，仅有自动化证据，没有伪造设备 terminal。
+- Firmware、Protocol、ActionEngine、Coordinator、SerialConsole、Shutdown、IPC、preload、安全锁定、预算及位置恢复机制无 diff。结论 CHAR_DIRECTION_VISUAL_ALIGNMENT_READY_FOR_REVIEW，未暂存/commit/push。实体位置仍 UNKNOWN，其它硬件 PENDING/NEEDS_REVIEW 不变；等待总工程审核。
+
 ## 当前交付：CHAR_POSITION_RECOVERY_UX_V1（等待总工程审核）
 
 - 基线 HEAD：`e7aa5f62fac6b029b9fbcbf960403b1a6af4b016`。本轮仅修改 Renderer、增加对应界面测试与本节交接文档；没有提交或推送。

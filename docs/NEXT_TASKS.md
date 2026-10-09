@@ -2,6 +2,12 @@
 
 更新时间：2026-10-09
 
+## 当前交付与下一步：角色方向视觉对齐
+
+- CHAR_DIRECTION_VISUAL_ALIGNMENT_READY_FOR_REVIEW，基线 `2b9454498f40ef52a87b13753dc025f3134ecc8a`。已正式冻结角色自身左右；面对用户时 Look Left +45° = 用户看到的右转。Renderer looking-left 右箭头/右移 16px，looking-center 回到中心；其它动作及权限未变。
+- 7 项新增实际 App Renderer/CSS/ActionEngine 测试 PASS，原 250 项未修改，APP 257/257、typecheck/build/diff-check PASS。离线实窗仅确认中文说明、禁用按钮、空闲布局，动态 left/center 尚无新人工视觉证据。
+- 下一步仅总工程审核。本轮未提交推送、未连接设备或执行动作。后续经独立授权正常联调时顺带确认动态方向及 Stop/Link Loss 最终 UI；不得为补截图绕过 UNKNOWN、连接真机或自动运动。实体 UNKNOWN、USB 拔出、24V OFF、APP 已关闭；既有硬件未完成事项保持。
+
 ## 当前交付与下一步：位置 UNKNOWN 恢复 UX
 
 - **CHAR_POSITION_RECOVERY_UX_READY_FOR_REVIEW**：基线 `e7aa5f62fac6b029b9fbcbf960403b1a6af4b016`，仅 Renderer 状态说明、中文角色状态、恢复阅读说明及布局调整；权限沿用现有 characterControls/Main，未添加任何恢复动作或自动运动。

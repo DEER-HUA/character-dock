@@ -167,6 +167,7 @@ function App(): React.JSX.Element {
           localBusy={action !== null || lookPending || stopPending} />
         <h3>动作控制</h3>
         <p>Look Left：yaw +45°；Look Center：yaw 0°。速度均为 18 deg/s，角度基于励磁后的 session 逻辑参考位置，并由独立反馈参考验证。</p>
+        <p>左右以角色自身视角定义。角色正面对你时，看左会向你看到的右侧转动；看中返回本次可信参考位置。</p>
         <CharacterActionButtons device={state} character={character}
           localBusy={action !== null || lookPending || stopPending}
           stopBusy={stopPending || action !== null}
@@ -177,7 +178,7 @@ function App(): React.JSX.Element {
         </CharacterActionButtons>
         <div className="character-preview" data-visual={visual} role="status" aria-label="角色动作状态">
           <span className="character-symbol" aria-hidden="true">
-            {visual === 'looking-left' ? '← ◉' : visual === 'looking-center' ? '◉ →' : visual === 'reaction' ? '◉ !' : '◉'}
+            {visual === 'looking-left' ? '◉ →' : visual === 'looking-center' ? '◉ →' : visual === 'reaction' ? '◉ !' : '◉'}
           </span>
           <p>角色动作：{characterCaption(character)}</p>
           {character && <p>runId：{character.runId ?? '—'} · revision：{character.revision}
