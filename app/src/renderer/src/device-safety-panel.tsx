@@ -62,7 +62,7 @@ export function DeviceSafetyPanel({ device, character, localBusy }: StateProps):
         <li>确认参考可信、现场安全后，才能恢复运动控制。异常时保持位置无法确认，不重试。</li>
       </ol>
       <p>重新连接、Ping、Observer 角度和 APP 重启都不会自动恢复参考。
-        Look Center 不是自动归零或通用恢复方法。本界面不执行恢复、校准或自动回中。</p>
+        “回到正前方”不是自动归零或通用恢复方法。本界面不执行恢复、校准或自动回中。</p>
     </details>
   </section>
 }
@@ -76,8 +76,8 @@ export function CharacterActionButtons(props: StateProps & {
 }): React.JSX.Element {
   const controls = characterControls(props.device, props.character, props.localBusy)
   return <div className="controls" aria-label="运动控制">
-    <button disabled={controls.lookDisabled} onClick={props.onLeft}>Look Left</button>
-    <button disabled={controls.lookDisabled} onClick={props.onCenter}>Look Center</button>
+    <button disabled={controls.lookDisabled} onClick={props.onLeft}>向右看</button>
+    <button disabled={controls.lookDisabled} onClick={props.onCenter}>回到正前方</button>
     {props.children}
     <button disabled={props.stopBusy || controls.stopDisabled} onClick={props.onStop}>Stop</button>
   </div>
@@ -85,7 +85,7 @@ export function CharacterActionButtons(props: StateProps & {
 
 export function characterCaption(state: OrchestrationSnapshot | null): string {
   const labels: Record<string, string> = {
-    idle: '空闲', 'looking-left': '看左', reaction: '反应', 'looking-center': '看中',
+    idle: '空闲', 'looking-left': '向右看', reaction: '反应', 'looking-center': '回到正前方',
     canceling: '正在取消', completed: '已完成', canceled: '已取消', stopped: '已中断',
     failed: '执行失败', rejected: '请求被拒绝', unknown: '结果无法确认',
   }

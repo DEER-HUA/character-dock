@@ -36,7 +36,7 @@ function render(device, character = idle(), localBusy = false) {
       React.createElement('button', { disabled: controls.lookDisabled }, 'Look Demo'))))
 }
 function assertMotionDisabled(html) {
-  for (const label of ['Look Left', 'Look Center', 'Look Demo']) {
+  for (const label of ['向右看', '回到正前方', 'Look Demo']) {
     assert.match(html, new RegExp(`<button[^>]*disabled=""[^>]*>${label}</button>`))
   }
 }
@@ -139,7 +139,7 @@ test('real completed/true terminal enables existing controls and shows confirmed
   const html = render(c.device.getState(), c.coordinator.getSnapshot())
   assert.match(html, /最近一次有效运动终态已确认参考/)
   assert.match(html, /<dd>可发送请求<\/dd>/)
-  assert.match(html, /<button>Look Left<\/button>/)
+  assert.match(html, /<button>向右看<\/button>/)
   assert.equal(characterCaption(c.coordinator.getSnapshot()), '已完成')
 })
 test('failed firmware terminal is distinct from connection and position state', async t => {
@@ -159,7 +159,7 @@ test('recovery instructions render all five steps without a recovery action', ()
   assert.equal((html.match(/<li>/g) ?? []).length, 5)
   for (const text of ['确认机构已经静止', '完全断开电机及控制器的所有供电', '独立恢复流程',
     '建立本次启动参考', '验证传感器反馈', '匹配的有效运动终态', '确认参考可信',
-    '重新连接、Ping、Observer 角度和 APP 重启都不会自动恢复参考', 'Look Center 不是自动归零']) assert.ok(html.includes(text), text)
+    '重新连接、Ping、Observer 角度和 APP 重启都不会自动恢复参考', '“回到正前方”不是自动归零']) assert.ok(html.includes(text), text)
   assert.equal((html.match(/<button/g) ?? []).length, 4)
   assertMotionDisabled(html)
 })

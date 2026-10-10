@@ -58,8 +58,8 @@ test('actual App retains looking-left name and points toward viewer right', () =
   const html = render(active('look_left_start'))
   assert.match(preview(html), /data-visual="looking-left"/)
   assert.equal(symbol(html), '◉ →')
-  assert.match(html, /角色动作：看左/)
-  assert.match(html, />Look Left<\/button>/)
+  assert.match(html, /角色动作：向右看/)
+  assert.match(html, />向右看<\/button>/)
 })
 
 test('production CSS moves looking-left right and looking-center to center', () => {
@@ -71,7 +71,7 @@ test('actual looking-center cue and caption retain their existing center behavio
   const html = render(active('look_center_start'))
   assert.match(preview(html), /data-visual="looking-center"/)
   assert.equal(symbol(html), '◉ →')
-  assert.match(html, /角色动作：看中/)
+  assert.match(html, /角色动作：回到正前方/)
 })
 
 test('reaction and all terminal cues retain their symbols and final captions', () => {
@@ -91,7 +91,7 @@ test('visual direction preserves actual App button permissions and UNKNOWN lock'
     [idle, { ...connected, connection: 'disconnected' }]]) {
     const html = render(state, device)
     const disabled = characterControls(device, state, false).lookDisabled
-    for (const label of ['Look Left', 'Look Center', 'Look Demo']) {
+    for (const label of ['向右看', '回到正前方', 'Look Demo']) {
       const button = html.match(new RegExp(`<button[^>]*>${label}<\\/button>`))[0]
       assert.equal(button.includes('disabled=""'), disabled)
     }
@@ -101,9 +101,29 @@ test('visual direction preserves actual App button permissions and UNKNOWN lock'
 test('actual App explains character perspective; render performs no IPC or automatic actions', () => {
   // Rendering above supplies no window or device API. Any render-time IPC would throw.
   const html = render()
-  assert.match(html, /左右以角色自身视角定义/)
-  assert.match(html, /看左会向你看到的右侧转动/)
-  assert.match(html, /看中返回本次可信参考位置/)
+  assert.match(html, /方向文字以你正面对着桌宠时看到的方向描述/)
+  assert.match(html, /向右看对应角色自己的左侧/)
+  assert.match(html, /回到正前方使用本次可信参考位置/)
   assert.equal((html.match(/>Look Demo<\/button>/g) ?? []).length, 1)
   assert.match(html, /Look Demo 仅在点击后执行/)
+})
+
+test('user direction copy agrees across actual buttons, action descriptions and Demo stages', () => {
+  for (const cue of ['look_left_start', 'look_center_start']) {
+    const html = render(active(cue))
+    assert.match(html, />向右看<\/button>/)
+    assert.match(html, />回到正前方<\/button>/)
+    assert.match(html, /向右看：yaw \+45°；回到正前方：yaw 0°/)
+    assert.match(html, /向右看（\+45°） → 有效完成 → 500ms 暂定 reaction → 回到正前方（参考 0°）/)
+    assert.doesNotMatch(html, /看左|看中|Look Left|Look Center/)
+  }
+})
+
+test('UNKNOWN recovery copy names the actual center button without suggesting automatic homing', () => {
+  const html = render(idle, { ...connected, positionUncertain: true })
+  assert.match(html, /“回到正前方”不是自动归零或通用恢复方法/)
+  assert.match(html, /回到正前方使用本次可信参考位置，并非机械绝对零点校准/)
+  assert.match(html, /运动功能已暂时停用/)
+  assert.match(html, /<button disabled="">回到正前方<\/button>/)
+  assert.doesNotMatch(html, /看左|看中|Look Left|Look Center/)
 })

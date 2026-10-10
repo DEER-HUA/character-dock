@@ -166,8 +166,8 @@ function App(): React.JSX.Element {
         <DeviceSafetyPanel device={state} character={character}
           localBusy={action !== null || lookPending || stopPending} />
         <h3>动作控制</h3>
-        <p>Look Left：yaw +45°；Look Center：yaw 0°。速度均为 18 deg/s，角度基于励磁后的 session 逻辑参考位置，并由独立反馈参考验证。</p>
-        <p>左右以角色自身视角定义。角色正面对你时，看左会向你看到的右侧转动；看中返回本次可信参考位置。</p>
+        <p>向右看：yaw +45°；回到正前方：yaw 0°。速度均为 18 deg/s，角度基于励磁后的 session 逻辑参考位置，并由独立反馈参考验证。</p>
+        <p>方向文字以你正面对着桌宠时看到的方向描述。向右看对应角色自己的左侧；回到正前方使用本次可信参考位置，并非机械绝对零点校准。</p>
         <CharacterActionButtons device={state} character={character}
           localBusy={action !== null || lookPending || stopPending}
           stopBusy={stopPending || action !== null}
@@ -184,7 +184,7 @@ function App(): React.JSX.Element {
           {character && <p>runId：{character.runId ?? '—'} · revision：{character.revision}
             {' · '}{character.status}{character.terminal ? ` · ${character.terminal.reason}` : ''}</p>}
         </div>
-        <p>Look Demo 仅在点击后执行 +45° → 有效完成 → 500ms 暂定 reaction → 0°。视觉 cue 与 yaw 属于同一逻辑动作启动；不承诺屏幕绘制与电机物理同步。</p>
+        <p>Look Demo 仅在点击后执行向右看（+45°） → 有效完成 → 500ms 暂定 reaction → 回到正前方（参考 0°）。视觉 cue 与 yaw 属于同一逻辑动作启动；不承诺屏幕绘制与电机物理同步。</p>
         <p>ACK 仅表示接受；look 等待匹配的 motion_result 才结束。Stop ACK 不代表物理停止，原动作继续等待终态。设备日志不作为完成依据。</p>
         {state.connection === 'connected' && state.protocolVersion !== '0.2' && <p role="alert">
           Protocol V0.2 required：Ping 可用；请确认设备明确声明协议 0.2 后再测试 look 动作。
