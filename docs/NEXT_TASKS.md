@@ -2,6 +2,8 @@
 
 更新时间：2026-10-09
 
+> **历史记录文档**：本文保留各阶段的任务和状态记录。当前工程判断以 `CHARACTER_DOCK_PROJECT_STATE.md`、`CHARACTER_DOCK_DECISIONS.md`、`CHARACTER_DOCK_NEXT_TASKS.md`、`CHARACTER_DOCK_ENGINEERING_RULES.md` 和 `CHARACTER_DOCK_HANDOVER.md` 为准；若本文与这些 `CHARACTER_DOCK_*` 文档冲突，以后者作为当前状态依据。历史任务状态不覆盖新工程记忆中的当前结论。
+
 ## 当前交付与下一步：角色方向视觉对齐
 
 - CHAR_DIRECTION_VISUAL_ALIGNMENT_READY_FOR_REVIEW，基线 `2b9454498f40ef52a87b13753dc025f3134ecc8a`。已正式冻结角色自身左右；面对用户时 Look Left +45° = 用户看到的右转。Renderer looking-left 右箭头/右移 16px，looking-center 回到中心；其它动作及权限未变。

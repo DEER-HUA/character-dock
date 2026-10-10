@@ -10,9 +10,11 @@ Character Dock 是 Electron 桌面软件与 ESP32-S3 硬件底座配合的桌宠
 
 ## 当前阶段与基线
 
-实际 HEAD 为 `1267505baff1a2fae3c22c0fe4a39e4ef38566d2`，最新 checkpoint 为用户方向文案修正。项目处于产品化阶段，受限软件能力与部分硬件 E2E 已通过，但整机产品证据链尚未完成。
+功能代码 checkpoint 为 `1267505baff1a2fae3c22c0fe4a39e4ef38566d2`，当前仓库 HEAD 为 `01944cb05577ef53eba0e6147a0daa496702e38e`，最新提交增加工程记忆文档，没有改变产品代码。项目处于产品化阶段，受限软件能力与部分硬件 E2E 已通过，但整机产品证据链尚未完成。
 
-本工程记忆任务开始时 tracked clean，只有 `.vscode/` 与 `firmware/character-dock-firmware/.vscode/` 未跟踪。新增的五份文档尚未提交；本轮不 commit / push。接手时必须重新核对 Git，不能把这个快照视为永远有效。
+当前工程事实源为 `CHARACTER_DOCK_PROJECT_STATE.md`、`CHARACTER_DOCK_DECISIONS.md`、`CHARACTER_DOCK_NEXT_TASKS.md`、`CHARACTER_DOCK_ENGINEERING_RULES.md` 和本文。旧版 `PROJECT_STATUS.md`、`NEXT_TASKS.md`、`DECISIONS.md` 保留历史记录；发生冲突时按本组 `CHARACTER_DOCK_*` 文档判断当前状态。
+
+工程记忆任务开始时 tracked clean，只有 `.vscode/` 与 `firmware/character-dock-firmware/.vscode/` 未跟踪。五份工程记忆文档后来已在 `01944cb05577ef53eba0e6147a0daa496702e38e` 提交并推送；该提交仅包含文档。接手时必须重新核对 Git，不能把这个快照视为永远有效。
 
 最近现场记录为 UNKNOWN、24V OFF、USB 拔出、APP 关闭，本轮未现场复核。历史恢复后发生过运动中窗口关闭，因此当前位置已重新 UNKNOWN。不能凭历史恢复 PASS 发送绝对 yaw。
 
@@ -25,6 +27,16 @@ Character Dock 是 Electron 桌面软件与 ESP32-S3 硬件底座配合的桌宠
 5. 若来源冲突且无法确认，记录矛盾并保持未确认 / 保守状态，交总工程裁定，不靠猜测宣布产品 PASS。
 
 本组文档用于跨 Chat / Work / Codex / 负责人交接。复制报告不会生成新 E2 / E3 / E4 证据；缺原始资料须明确，不能由工程记忆页面授予 E5。
+
+### 三层 Memory 阅读入口
+
+| 层级 / 位置 | 阅读入口 | 职责 |
+| --- | --- | --- |
+| Root / `docs/` | 上述五份 `CHARACTER_DOCK_*` 文档；协议依据为 [Protocol V0.1](PROTOCOL_V0.1.md) 与 [Protocol V0.2](PROTOCOL_V0.2.md) | 产品目标、总工程决策、E0–E5、协议事实源与跨系统风险 |
+| APP / `app/docs/` | [APP 状态](../app/docs/CHARACTER_APP_STATE.md)、[APP 决策](../app/docs/CHARACTER_APP_DECISIONS.md)、[APP 历史](../app/docs/CHARACTER_APP_HISTORY.md) | Electron、Coordinator、IPC、Renderer 与 APP 生命周期 |
+| Firmware / `firmware/docs/` | [Firmware 状态](../firmware/docs/CHARACTER_FIRMWARE_STATE.md)、[Firmware 决策](../firmware/docs/CHARACTER_FIRMWARE_DECISIONS.md)、[Firmware 历史](../firmware/docs/CHARACTER_FIRMWARE_HISTORY.md)、[Firmware 交接](../firmware/docs/CHARACTER_FIRMWARE_HANDOVER.md) | Motion Controller、Observer、Feedback、Executor 与 Firmware 生命周期 |
+
+Root 是最高裁决层；APP / Firmware Memory 记录各自子系统事实，不得覆盖 Root 产品决策、证据规则或冻结协议。先读 Root，再按任务读取对应子系统 Memory；更新归属见工程宪章的文档更新规则。
 
 ## 已完成能力及证据边界
 
@@ -64,6 +76,6 @@ observer 的诊断 reference 与 controller / feedback reference 分离；不加
 
 每次由总工程明确选择一个小阶段，写清范围、证据、停止条件与硬件权限。先核对事实，再做获准工作；分别记录软件、自动化、GUI、硬件与产品结论。缺证据保留 NEEDS_REVIEW / PENDING，完成阶段后更新获准交接文档并停止。
 
-未来获准实现任务按 `AGENTS.md` 同步旧状态 / 任务 / 决策记录；本轮因“只新增 docs”边界不修改它们。固件修改必须实际 build。保留用户已有文件与两处 `.vscode/`；commit / push / flash 均按明确授权执行。
+未来获准实现任务按 [工程宪章](CHARACTER_DOCK_ENGINEERING_RULES.md) 的文档更新规则同步对应层级 Memory；旧状态 / 任务 / 决策文档仅保留历史记录，不能成为新的事实源。固件修改必须实际 build。保留用户已有文件与两处 `.vscode/`；commit / push / flash 均按明确授权执行。
 
-**代码完成不等于产品完成。** 整机交付只有在总工程核对完整 E5 证据链并明确批准后成立。本轮工程记忆交付停止于五份新文档，等待总工程审核。
+**代码完成不等于产品完成。** 整机交付只有在总工程核对完整 E5 证据链并明确批准后成立。工程记忆文档已完成审核、提交并推送；后续按任务池推进产品化任务。

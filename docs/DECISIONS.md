@@ -2,6 +2,8 @@
 
 更新时间：2026-10-09
 
+> **历史记录文档**：本文保留各阶段的决策及其背景。当前工程判断以 `CHARACTER_DOCK_PROJECT_STATE.md`、`CHARACTER_DOCK_DECISIONS.md`、`CHARACTER_DOCK_NEXT_TASKS.md`、`CHARACTER_DOCK_ENGINEERING_RULES.md` 和 `CHARACTER_DOCK_HANDOVER.md` 为准；若本文与这些 `CHARACTER_DOCK_*` 文档冲突，以后者作为当前状态依据。既有决策历史不因该说明而删除。
+
 本文档记录已经定死的重要决定。后续 Agent 不要随意推翻；如确实需要改变，必须先向用户说明影响并获得明确确认。
 
 ## 角色方向规范与 Renderer 对齐（2026-10-09）

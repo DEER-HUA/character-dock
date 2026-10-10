@@ -2,6 +2,8 @@
 
 更新时间：2026-10-09
 
+> **历史记录文档**：本文保留各阶段的状态快照和验收记录。当前工程判断以 `CHARACTER_DOCK_PROJECT_STATE.md`、`CHARACTER_DOCK_DECISIONS.md`、`CHARACTER_DOCK_NEXT_TASKS.md`、`CHARACTER_DOCK_ENGINEERING_RULES.md` 和 `CHARACTER_DOCK_HANDOVER.md` 为准；若本文与这些 `CHARACTER_DOCK_*` 文档冲突，以后者作为当前状态依据。历史记录不表示在当前 HEAD 重新验证。
+
 ## 当前交付：CHAR_DIRECTION_VISUAL_ALIGNMENT_V1（等待总工程审核）
 
 - 基线 `2b9454498f40ef52a87b13753dc025f3134ecc8a` 为已提交推送的位置恢复 UX checkpoint；总工程已确认 CHAR_POSITION_RECOVERY_UX_PRODUCT_PASS，其真实 Stop/Link Loss 最终 UI 仍待后续正常联调人工验收。
